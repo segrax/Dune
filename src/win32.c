@@ -1545,29 +1545,23 @@ void window_elapse(HWND window,unsigned ticks)
 }
 #endif
 
+/* 1E594 opens DUNE.DAT from the current directory. Port: beside dune.exe
+   first, so the program drops in among the DOS files. */
 static int open_data(void)
 {
     char path[MAX_PATH];
     DWORD length = GetModuleFileNameA(NULL,path,sizeof path);
-    if (length && length < sizeof path) {
-        for (int i = 0; i < 4; ++i) {
-            char *slash = strrchr(path,'\\');
-            char candidate[MAX_PATH];
-            if (!slash) break;
-            *slash = 0;
-            if (strlen(path)+sizeof "\\data\\DUNE.DAT" <= sizeof candidate) {
-                sprintf(candidate,"%s\\data\\DUNE.DAT",path);
-                if (archive_open(candidate)) {
-                    strcpy(data_path,candidate);
-                    return 1;
-                }
-            }
+    char *slash = length && length < sizeof path ? strrchr(path,'\\') : NULL;
+    if (slash && (size_t)(slash+1-path)+sizeof "DUNE.DAT" <= sizeof path) {
+        strcpy(slash+1,"DUNE.DAT");
+        if (archive_open(path)) {
+            strcpy(data_path,path);
+            return 1;
         }
     }
-    strcpy(data_path,"data/DUNE.DAT");
-    return archive_open("data/DUNE.DAT");
+    strcpy(data_path,"DUNE.DAT");
+    return archive_open("DUNE.DAT");
 }
-
 
 /* Exercise cursor selection through the resized client area. */
 /* A left press and release at screen pixel X,Y, each one pass. */
@@ -1871,18 +1865,16 @@ static void present_globe_view(void)
 static void remove_smoke_saves(const char *base)
 {
     char path[MAX_PATH]; WIN32_FIND_DATAA found; HANDLE find;
-    snprintf(path,sizeof path,"%s/saves/*",base);
+    snprintf(path,sizeof path,"%s/*",base);
     find=FindFirstFileA(path,&found);
     if (find!=INVALID_HANDLE_VALUE) {
         do {
             if (found.dwFileAttributes&FILE_ATTRIBUTE_DIRECTORY) continue;
-            snprintf(path,sizeof path,"%s/saves/%s",base,found.cFileName);
+            snprintf(path,sizeof path,"%s/%s",base,found.cFileName);
             DeleteFileA(path);
         } while (FindNextFileA(find,&found));
         FindClose(find);
     }
-    snprintf(path,sizeof path,"%s/saves",base);
-    RemoveDirectoryA(path);
     RemoveDirectoryA(base);
 }
 
@@ -1952,13 +1944,13 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
     if (!init_system(&system) ||                      /* 1E594 */
         !init_game_data(testing ? 42 : (unsigned short)(GetTickCount64()/55)) || /* 100B0 */
         !text_language(runtime.language)) {
-        MessageBoxA(NULL,"Could not load data\\DUNE.DAT.",
+        MessageBoxA(NULL,"Could not load DUNE.DAT. Put dune.exe beside it.",
                     "Dune CD",MB_ICONERROR);
         archive_close();
         return 1;
     }
     set_new_game_location();
-    char smoke_base[64]="";
+    char smoke_base[MAX_PATH]="";
     if (!testing) {
         if (launch_options.saves[0]) slots_open_directory(launch_options.saves);
         else slots_open(data_path);
@@ -1966,11 +1958,12 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
     else {
         /* The smoke test plays from a new game, so 1B3B0's restart reads the
            DUNE37S0.SAV that game start writes; keep it out of the real saves. */
-        char smoke_data[96];
-        snprintf(smoke_base,sizeof smoke_base,"build/smoke-test-%lu",GetCurrentProcessId());
-        CreateDirectoryA("build",NULL);
+        char smoke_data[MAX_PATH+16], temp[MAX_PATH];
+        DWORD n=GetTempPathA(sizeof temp,temp);
+        if (!n || n>=sizeof temp) strcpy(temp,".\\");
+        snprintf(smoke_base,sizeof smoke_base,"%sdune-smoke-%lu",temp,GetCurrentProcessId());
         CreateDirectoryA(smoke_base,NULL);
-        snprintf(smoke_data,sizeof smoke_data,"%s/data/DUNE.DAT",smoke_base);
+        snprintf(smoke_data,sizeof smoke_data,"%s/DUNE.DAT",smoke_base);
         slots_open(smoke_data);
     }
     wc.hInstance = instance;
@@ -2002,6 +1995,8 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
         text_close();
         game_shutdown();
         archive_close();
+        slots_close();
+        remove_smoke_saves(smoke_base);
         return !result;
     }
 #endif

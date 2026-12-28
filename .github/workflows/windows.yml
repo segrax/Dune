@@ -1,0 +1,67 @@
+name: Windows build
+
+on:
+  push:
+    branches: [main]
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Configure
+        run: cmake -S . -B build -G "Visual Studio 17 2022" -A x64
+
+      # The tests need the original CD files, which are not in the repository.
+      - name: Build
+        run: cmake --build build --config Release --parallel --target dune
+
+      - name: Package Windows build
+        run: .\package.cmd
+
+      - name: Upload Windows ZIP
+        uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
+        with:
+          name: dune-windows-x64
+          path: build/dune.zip
+          if-no-files-found: error
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    concurrency: windows-latest-release
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
+        with:
+          name: dune-windows-x64
+
+      - name: Publish the latest Windows ZIP
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+        shell: bash
+        run: |
+          # Prevent an older build from replacing a newer download.
+          head_sha=$(gh api "repos/$GH_REPO/git/ref/heads/main" --jq .object.sha)
+          if [[ "$GITHUB_SHA" != "$head_sha" ]]; then
+            echo "Skipping publication because main has advanced."
+            exit 0
+          fi
+
+          tag=windows-latest
+          if gh release view "$tag" >/dev/null; then
+            gh api --method PATCH "repos/$GH_REPO/git/refs/tags/$tag" -f sha="$GITHUB_SHA" --silent
+            gh release upload "$tag" dune.zip --clobber
+          else
+            gh release create "$tag" dune.zip --target "$GITHUB_SHA" \
+              --title "Latest Windows build (64-bit)" \
+              --notes "Requires DUNE.DAT from the original Dune CD (version 3.7). Extract dune.exe beside it. See the README for setup instructions."
+          fi

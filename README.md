@@ -1,6 +1,6 @@
 # Dune CD for Windows
 
-**[Download dune.exe for Windows (64-bit)](../../releases/download/windows-latest/dune.exe)**
+**[Download dune.zip for Windows (64-bit)](../../releases/download/windows-latest/dune.zip)**
 
 A native Windows port of Cryo Interactive's *Dune* (Virgin Games, 1992),
 written in C17 from the DOS CD release, version 3.7.
@@ -14,38 +14,32 @@ The port does not run the DOS program and does not need IDA.
 
 ## What you need
 
-**The game files.** No game files are included. You need two files from your
-own copy of the Dune CD. The game itself needs only `DUNE.DAT`;
-`DNCDPRG.EXE` is used by the tools and tests:
+The ZIP holds `dune.exe` and the Nuked OPL3 licence. The original program's
+code tables are built into `dune.exe`, so the only game file you need is
+`DUNE.DAT` from your own copy of the Dune CD:
 
 | File | Size | SHA-256 |
 | --- | --- | --- |
 | `DUNE.DAT` | 397,794,384 bytes | `60060efa7fb0bd49447dcc7327549a554808aa0e9f11ccbc4866a30895960623` |
-| `DNCDPRG.EXE` | 78,700 bytes | `5f30aeb84d67cf2e053a83c09c2890f010f2e25ee877ebec58ea15c5b30cfff9` |
-
-`DUNE.DAT` holds the pictures, movies, speech, music and text. The startup
-tables and scene scripts that the original keeps inside `DNCDPRG.EXE` are
-compiled into the port as typed C initialisers (`src/tables.c`, `src/startup.c`,
-`src/dos_image.c` and `src/code_tables.c`, written by `tools/gen_tables.py`). Other versions of the
-game are not supported.
 
 ## Set up the game
 
-1. Save `dune.exe` in its own folder.
-2. Create an `data` folder beside it.
-3. Copy `DUNE.DAT` into `data`.
-4. Double-click `dune.exe` to play.
+`dune.exe` is a drop-in replacement for the DOS program.
+
+1. Extract `dune.zip` into the folder that holds `DUNE.DAT`, such as an
+   installed DOS game folder or a folder you copied `DUNE.DAT` into.
+2. Double-click `dune.exe` to play.
 
 ```text
 dune.exe
-data/
-  DUNE.DAT
-saves/          created by the game
+DUNE.DAT
+DUNE37S0.SAV    saved games, written by the game
+...
 ```
 
-The game looks for `data` beside `dune.exe` and in up to three folders above
-it, so a build in `build/Release` finds the repository's `data` folder.
-Saved games go in a `saves` folder beside `data`.
+The game looks for `DUNE.DAT` beside `dune.exe`, then in the current folder.
+Like the DOS game, it writes its saved games `DUNE37S0.SAV` to `DUNE37S4.SAV`
+beside `DUNE.DAT`, in the DOS save format.
 
 ## Options
 
@@ -91,22 +85,37 @@ Drag the window borders to resize. The picture keeps its aspect ratio.
 
 ## Build from source
 
-Install CMake and Visual Studio 2022 or later with **Desktop development
-with C++**. Put `DUNE.DAT` and `DNCDPRG.EXE` in `data/`, then from the
-repository root run
+Install Visual Studio 2022 or later with **Desktop development with C++**.
+From the repository root, run `.\build.cmd`. It configures CMake, builds
+`build/Release/dune.exe` and uses Windows `tar.exe` to create
+`build/dune.zip` with the executable and the Nuked OPL3 licence. The build
+does not need any game files.
+
+To build and package with CMake instead, run
 
 ```powershell
 cmake -S . -B build -A x64
 cmake --build build --config Release --parallel
-.\build\Release\dune.exe
+.\package.cmd
 ```
+
+To play a build, copy `build/Release/dune.exe` beside `DUNE.DAT`, or run it
+from the folder that holds `DUNE.DAT`.
 
 ## Tests
 
-The tests read the original files in `data/`, so they only run locally.
-`check_dos` also emulates `DNCDPRG.EXE` to compare against the DOS code, and
-checks that the generated tables are up to date. `data_image` compares them
-byte for byte with `DNCDPRG.EXE`.
+The tests read the original files in `data/`, so they only run locally. Put
+`DUNE.DAT` and the CD's `DNCDPRG.EXE` there. `data_image` compares the
+generated tables byte for byte with `DNCDPRG.EXE`. `check_dos` also emulates
+it to compare against the DOS code, and checks that the generated tables are
+up to date.
+
+```powershell
+.\test.cmd             # build, run CTest and package
+.\test.cmd --compare   # the same, then check_dos
+```
+
+The same with CMake:
 
 ```powershell
 ctest --test-dir build -C Release --output-on-failure
@@ -122,8 +131,8 @@ cmake --build build --config Release --target check_dos
   original executable and drivers under emulation and compares them with
   the port.
 
-Each push to `main` builds `dune.exe` on GitHub Actions and publishes it as
-the `windows-latest` release.
+Each push to `main` builds and packages `dune.zip` on GitHub Actions and
+publishes it as the `windows-latest` release.
 
 ## Reconstruction notes
 
@@ -163,7 +172,7 @@ but not every original save state has been checked.
 
 | Folder | Contents |
 | --- | --- |
-| `data` | Your copy of `DUNE.DAT` and `DNCDPRG.EXE` (not included) |
+| `data` | Your copy of `DUNE.DAT` and `DNCDPRG.EXE` for the tests (not included) |
 | `src` | The game and the Windows host |
 | `tests` | Tests, run with CTest |
 | `tools` | DOS comparison checks, probes and the audit checker |

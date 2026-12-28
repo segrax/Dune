@@ -12,7 +12,6 @@
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #else
-#include <errno.h>
 #include <sys/stat.h>
 #include <unistd.h>
 #endif
@@ -54,24 +53,18 @@ int save_directory_open(const char *data_path, char directory[SAVE_PATH_SIZE])
     for (char *p = path; *p; ++p)
         if (*p == '\\')
             *p = '/';
-    static const char suffix[] = "/data/dune.dat";
+    /* 1E54D: without WRI the saves lie beside DUNE.DAT, as in DOS. */
+    static const char name[] = "/dune.dat";
     size_t length = strlen(path);
-    if (length < sizeof suffix)
+    if (length < sizeof name)
         return 0;
-    char *end = path + length - (sizeof suffix - 1);
-    for (size_t i = 0; i < sizeof suffix - 1; ++i)
-        if (tolower((unsigned char)end[i]) != suffix[i])
+    char *end = path + length - (sizeof name - 1);
+    for (size_t i = 0; i < sizeof name - 1; ++i)
+        if (tolower((unsigned char)end[i]) != name[i])
             return 0;
-    if ((size_t)(end-path) + sizeof "/saves/dune37s0.sav.tmp" > sizeof path)
+    if ((size_t)(end-path) + sizeof "/dune37s0.sav.tmp" > sizeof path)
         return 0;
-    strcpy(end, "/saves");
-#ifdef _WIN32
-    if (!CreateDirectoryA(path, NULL) && GetLastError() != ERROR_ALREADY_EXISTS)
-        return 0;
-#else
-    if (mkdir(path, 0700) && errno != EEXIST)
-        return 0;
-#endif
+    *end = 0;
     if (!save_directory_exists(path))
         return 0;
     strcpy(directory, path);

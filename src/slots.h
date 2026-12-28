@@ -6,7 +6,7 @@
 
 enum { SLOT_INITIAL, SLOT_LOG1, SLOT_LOG2, SLOT_ENTRY, SLOT_DISCOVERY, SLOT_COUNT };
 
-/* Derive the port's saves directory from the path to data/DUNE.DAT.
+/* Save beside DUNE.DAT, given its path (DOS without WRI).
    Until slots_open succeeds, movement does not write any files. */
 int slots_open_directory(const char *path);
 int slots_open(const char *data_path);
