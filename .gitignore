@@ -1,0 +1,9 @@
+/data/
+/build/
+/saves/
+__pycache__/
+*.obj
+/build-*/
+/buildalt-*.log
+/entrycheck/
+*.pyc
