@@ -2,6 +2,13 @@
 
 **[Download dune.zip for Windows (64-bit)](../../releases/download/windows-latest/dune.zip)**
 
+![Paul talking to Duke Leto in the palace](screenshots/palace.png)
+
+| | |
+| --- | --- |
+| ![The strategy map with Fremen troops and sietches](screenshots/map.png) | ![An ornithopter taking off from a sietch](screenshots/takeoff.png) |
+| ![Choosing a destination from the cockpit](screenshots/cockpit.png) | ![The whole planet on the zoomed-out map, an optional enhancement](screenshots/planet.png) |
+
 A native Windows port of Cryo Interactive's *Dune* (Virgin Games, 1992),
 written in C17 from the DOS CD release, version 3.7.
 
@@ -66,44 +73,36 @@ CD's `D.BAT`, played through an OPL3 emulator.
 
 ## Enhancements (optional)
 
-The port can add a few conveniences that the DOS game does not have. They
-are off by default, and with them off the game plays exactly as the DOS
-original. Press **F2** in the game to turn them all on or off; the window
-title ends in `[enhanced]` while they are on, and turning them off puts the
-map back to 1x. F2's choice is saved as `enhancements=1` or `0` in
-`dune.cfg` and applies to later runs. `--enhanced` on the command line turns
-them on for that run only and does not change `dune.cfg`; only F2 does. The
-tests always run without them, and there F2 does nothing.
+A few conveniences the DOS game does not have. They are off by default, and
+with them off the game plays exactly as the original. **F2** turns them on
+or off (saved in `dune.cfg`); `--enhanced` turns them on for one run. The
+window title ends in `[enhanced]` while they are on.
 
-| Enhancement | Effect |
+| Enhancement | What it does |
 | --- | --- |
-| Map zoom | On the strategy map, the mouse wheel zooms around the pointer: up zooms in to 1.5x, 2x, 3x and 4x, down zooms out past 1x to 0.75x, 0.5x, 0.35x, 0.25x and finally the whole planet at once. The map's border and the head at the bottom stay fixed at their usual size; the planet inside is drawn whole, with the game's own picture where it has one, the sites, the vegetation and the visible troops and Fremen at every site, and the inset (spice density, legend), the popups and the instructions shown at their usual size on top, kept inside the border. Below 1x, click anywhere on the planet outside the game's own map to move the map there (as the scroll arrows do), keeping the zoom. Drag with the right button (past a few pixels) or the middle button to pan: zoomed in this moves the view, at 1x and below it moves the map itself as the scroll does, following the pointer. A right click that does not drag acts as normal. The cursor-block arrow keys pan the same way and repeat smoothly while held; the keypad arrows and Ctrl+arrows still move the pointer as in DOS. The arrows do not scroll while the spice inset is open. The panel below the map keeps its size, and clicks land on the map spot under the pointer. Clicking a troop marker keeps the zoom: its report (and the equipment panel beside it) appears at its usual size on top, and clicking another marker or an empty spot works as in DOS; at 1x and below, panning the map closes the report, as the DOS arrows do. Talking to a troop, the globe or leaving the map shows the usual 1x screen, and the zoom and view come back when you return to the map. The ornithopter's (and the worm's) destination map zooms the same way, with its own zoom and view: the wheel zooms from the whole planet to 4x, right or middle drags and the cursor-block arrows pan, and clicks land on the spot under the pointer, while the cockpit, the head and the labels stay at their usual size; the site markers and the blinking ornithopter keep their usual size too. The route map of a send (the prospector's, or a chief's dispatch inset) zooms the same way over the body of the inset, with its own zoom and view, while the map behind stays as zoomed as it was and the report, the inset's frame and legend and the march prompt stay at their usual size: the wheel zooms from the whole planet to 4x, right or middle drags and the cursor-block arrows move the inset's centre, the sites, the detail map's outline, the chief's target and the route are drawn at the zoom, and clicks land on the site under the pointer. Zoomed in, the site a click would pick is ringed. Troop markers away from the game's own map animate with the same frames and timing as those on it (each starts from its own frame rather than a random one), route lines are not drawn on the strategy map, and off the planet's band the zoomed route map is black |
-| Troop groups | On the strategy map, at any zoom, hold the left button on an empty spot of the map (not on a troop) and drag past a few pixels: a box follows the pointer, and on the release the troops of yours whose markers lie inside it become a group, each ringed while the group lasts. With a group, a left click on a site sends every troop of it there, one after another, exactly as sending each from its report would: the same chief's consent, march, travel time and arrival. A troop that may not go (one out of reach, a prisoner, in a fight or a job its chief will not leave) stays where it is, and the window title tells how many were sent and how many stayed. The prospectors' route becomes that one site. A left click that does not drag acts as normal, on its release; clicking a troop still opens its report. Esc, a right click that does not drag, leaving the map or F2 clears the group. The dispatch inset does not take groups |
+| Map zoom | The mouse wheel zooms the strategy map from the whole planet to 4x. Right or middle drag, or the cursor-block arrow keys, pan it. The frame, panels and popups stay at their usual size. The ornithopter's destination map and a troop's route map zoom the same way, each keeping its own zoom |
+| Troop groups | On the strategy map, drag a box with the left button to select your troops, then click a site to send them all there. Esc or a right click clears the group |
 
 ## Controls
 
-The keys follow the DOS game. Press **F1** in the game for this list.
+The keys are the DOS game's. Press **F1** in the game for a short list.
 
 | Input | Action |
 | --- | --- |
-| Left click, Space or Enter | Act at the pointer: choose a command, talk, advance speech, pick a site |
-| Right click or Esc | Back out of a panel or conversation. Esc in a room leaves the game |
-| 1 to 5 | Choose a command in the lower panel |
-| Arrow keys | Move between rooms, or point on a map |
-| D | Talk or advance dialogue |
-| V | Replay the current spoken line |
-| M | Open the map, or toggle the route map during a flight |
-| G | Globe and results |
-| E | Explore from an ornithopter |
-| B | Open the Book |
-| W / Shift+W | Wait one phase, or wait until evening or morning |
-| P | Pause. Press any key to resume |
-| S | Toggle music |
-| F5 / F9 | Save or load |
+| Mouse | Point. The left button acts: choose a command, talk, pick a site |
+| Right button | As in DOS: on the strategy map it shows a troop's summary |
+| Space or Enter | The left button at the pointer, held while the key is held |
+| Keypad or arrow keys | Move the pointer to the next control or site. Home, End, Page Up and Page Down move it diagonally |
+| Ctrl with the keypad or arrows | Move the pointer freely |
+| P | Pause. Any key but Esc resumes |
+| Esc | Skip the rest of the introduction |
+| Any key | Skip a film, a part of the introduction or a timed wait |
+| Ctrl+V | Add the game's films to the Book, once per run (a hidden DOS key) |
+| Joystick | Moves the pointer as the keypad does; a button clicks |
+| F1 | List the controls |
 | F2 | Turn the enhancements on or off (port addition, not in DOS) |
-| F11 / Alt+Enter | Fullscreen |
-| T / I | Show the title, or replay the opening |
-| Page Up / Page Down | Browse the scenes |
+| Wheel, drags, arrow keys, Esc | With enhancements on, zoom, pan and group troops on the maps (see above) |
+| F11 or Alt+Enter | Fullscreen |
 
 The window opens centred, with the picture's 4:3 shape, as large as fits
 in half the screen each way. Drag its borders to resize. The picture keeps
@@ -200,9 +199,10 @@ but not every original save state has been checked.
 | Folder | Contents |
 | --- | --- |
 | `data` | Your copy of `DUNE.DAT` and `DNCDPRG.EXE` for the tests (not included) |
+| `screenshots` | The pictures in this README |
 | `src` | The game and the Windows host |
 | `tests` | Tests, run with CTest |
-| `tools` | DOS comparison checks, probes and the audit checker |
+| `tools` | DOS comparison checks, probes, the audit checker and the screenshot script |
 | `docs` | Reconstruction notes and the routine audit |
 | `third_party` | Nuked OPL3 |
 | `build` | Build output |

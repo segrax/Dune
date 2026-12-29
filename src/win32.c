@@ -1507,13 +1507,16 @@ static LRESULT dispatch_window_event(HWND window,UINT message,WPARAM key,LPARAM 
                 "Keypad / arrows    Move the pointer to the next target\n"
                 "Ctrl + keypad / arrows    Move the pointer freely\n"
                 "Space / Enter    Left button at the pointer\n"
-                "P    Pause, then any key to resume\n"
-                "Esc    Skip the introduction or a film\n"
+                "P    Pause, then any key but Esc to resume\n"
+                "Esc    Skip the introduction\n"
+                "Any key    Skip a film or a wait\n"
+                "Ctrl + V    Add the films to the Book (DOS, once)\n"
                 "F2    Enhancements on or off (port addition)\n"
                 "With enhancements, strategy map:\n"
                 "Wheel    Zoom in and out\n"
                 "Right / middle drag    Pan the map\n"
                 "Arrow keys    Pan the map (the keypad still moves the pointer)\n"
+                "Left drag    Pick a group of troops; Esc clears it\n"
                 "F11 / Alt+Enter    Fullscreen",
                 "Dune CD - Controls",MB_OK);
             if (resume) pause_movie();
