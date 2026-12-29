@@ -3,6 +3,7 @@
 
 #include <stdint.h>
 #include "world.h"
+#include "map_wide.h"  /* Port: enhancement */
 
 /* DOS clock is 200 Hz. Flight HNMs use 16 ticks per frame, while
    movement on the planet is timed separately by 14F2E. */
@@ -36,6 +37,14 @@ int flight_pick(int x, int y);
 int flight_heading(int x, int y);
 int flight_course(int x,int y);
 int flight_blink(uint8_t *screen,unsigned elapsed);
+/* Port: enhancement, map_zoom_win.c. The picker's map as draw_panel last
+   drew it: its centre (within +-42), and its marks were the panel the
+   whole planet, the sites then the aircraft unless 144AB has swapped it
+   out; page pixels about 161,89, each sprite's top left corner. Read
+   only. flight_wide_recentre is flight_pan's redraw at a given centre. */
+void flight_wide_centre(uint16_t *lon,int *lat);
+void flight_wide_marks(MapWideVisit *visit,void *context);
+int flight_wide_recentre(uint8_t *screen,unsigned *palette,uint16_t lon,int lat);
 int prepare_worm(void);
 int flight_cabin(uint8_t *screen, unsigned *palette);
 int flight_warning(uint8_t *screen, unsigned *palette);

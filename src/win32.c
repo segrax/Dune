@@ -12,6 +12,8 @@
 #include "room.h"
 #include "hud.h"
 #include "input_win.h"
+#include "map_zoom_win.h"
+#include "enhance.h"
 #include "actors.h"
 #include "harvester.h"
 #include "ripple.h"
@@ -40,6 +42,7 @@
 #include "book_turn.h"
 #include "state.h"
 #include "slots.h"
+#include "settings.h"
 #include "play.h"
 
 /* The sequences that DOS runs in a loop of their own (the HNM player
@@ -63,12 +66,23 @@ static int game_input(void)
 #include "travel.h"
 
 static ULONGLONG last_tick, menu_tick;
+/* Port: elapsed host time, 0 when a mid-pass present_play has moved the
+   base past the pass's now (an unsigned wrap once added ~6041 phases). */
+static unsigned since(ULONGLONG now, ULONGLONG then) { return now>then ? (unsigned)(now-then) : 0; }
 static int closing_action, pending_answer;
 static int testing, credits, ending;
 /* Port: the smoke test keeps a clock of its own, which only window_elapse
    moves, so its passes and their random draws do not follow the host. */
 static ULONGLONG test_clock;
+#ifdef DUNE_WINDOW_TEST
+static int real_waits;
+#endif
 static ULONGLONG clock_ms(void) { return testing ? test_clock : GetTickCount64(); }
+/* Port: enhancement. When the last WM_TIMER ran (clock_ms), and how late
+   the next may be before the message loop runs it itself: well past the
+   15 ms timer's own jitter, well inside fm_win.c's 90 ms of queued music. */
+static ULONGLONG timer_handled;
+enum { TIMER_OVERDUE=40 };
 /* 11771's select_scene_music has run for the scene on screen. */
 static int finale_entered;
 static char data_path[MAX_PATH];
@@ -121,7 +135,7 @@ static void soundtrack(void)
 }
 
 static int speaking, special_voice_active, hosting_line;
-static int paused, fullscreen, square_pixels;
+static int paused, fullscreen;
 /* A pause whose keys did not arrive (the window tests post them). */
 static int pause_stuck;
 static ULONGLONG start_ms, pause_ms;
@@ -202,6 +216,42 @@ static void start_voice(void)
     special_voice_active=0;
 }
 
+static void start_music(HWND window,unsigned order);
+
+/* Port: DUNE.CFG's speech mode and music order over the defaults that
+   10083 play_new and mixer_default_captions set, the order started as
+   the music menu would. */
+static void restore_settings(HWND window)
+{
+    int order=settings_restore();
+    if (order>=0) start_music(window,(unsigned)order);
+}
+
+/* Port: enhancement. The window title, " [enhanced]" after it while the
+   enhancements are on; the picture is untouched. */
+static char window_title[160];
+
+static void set_title(HWND window,const char *text)
+{
+    char shown[sizeof window_title+96];
+    if (text!=window_title) snprintf(window_title,sizeof window_title,"%s",text);
+    snprintf(shown,sizeof shown,"%s%s%s",window_title,enhancements_enabled() ? " [enhanced]" : "",
+             map_zoom_title());   /* Port: enhancement, map_zoom_win.c's group */
+    SetWindowTextA(window,shown);
+}
+
+/* Port: enhancement. F2 turns the enhancements on or off and keeps the
+   choice in DUNE.CFG (settings_save_enhancements). Off, the map zoom
+   goes back to 1x. The tests leave them off. */
+static void toggle_enhancements(HWND window)
+{
+    if (testing) return;
+    if (!enhancements_toggle()) map_zoom_reset();
+    settings_save_enhancements();
+    set_title(window,window_title);
+    InvalidateRect(window,NULL,FALSE);
+}
+
 static void change_scene(HWND window,int index)
 {
     int returning=(play_on_map() || book_open()) && index==PALACE;
@@ -230,12 +280,13 @@ static void change_scene(HWND window,int index)
         return;
     }
     if (starting) begin_game_event_loop();              /* 10037 */
+    if (starting) restore_settings(window);
     effect(playing() ? effect_exterior() : 0);
     soundtrack();
     if (returning) hud_view_begin(page,palette);
     start_ms = last_tick = clock_ms();
     sprintf(title,"Dune CD  |  %s  |  F1 controls",scene_name());
-    SetWindowTextA(window,title);
+    set_title(window,title);                          /* Port: enhancement */
     InvalidateRect(window,NULL,FALSE);
 }
 
@@ -247,7 +298,7 @@ static void play_opening(HWND window)
 {
     stop_voice();
     paused=0;
-    SetWindowTextA(window,"Dune CD  |  Enter - Credits     Esc - Start");
+    set_title(window,"Dune CD  |  Enter - Credits     Esc - Start"); /* Port: enhancement */
     music_set_output(midi_message);
     last_tick=music_time=clock_ms();
     int result=intro_opening();
@@ -368,6 +419,7 @@ static void advance_scene(HWND window,int begin)
         if (ending) {
             if (!state_init()) { PostQuitMessage(1); return; }
             if (!mixer_has_music()) ui.audio_flags|=16;
+            settings_load(); /* Port: state_init put back the image's mixer. */
             text_language(runtime.language);
         }
         if (ending) play_opening(window);
@@ -464,8 +516,9 @@ static void finish_attack(HWND window)
     present_play(window,combat_end_battle(1));
 }
 
-/* Keep the pending room reaction intact beneath the shipment sequence. */
-static int shipment_phase, shipment_status;
+/* 135E0's 12566 runs before 135E3's room reaction, which play_move
+   holds until the sequence ends. */
+static int shipment_phase;
 static uint8_t shipment_page[64000];
 static unsigned shipment_palette[256];
 
@@ -479,15 +532,15 @@ static void shipment_cue(unsigned id)
 
 static void update_shipment(HWND window,ULONGLONG now,int input)
 {
-    unsigned ticks=(unsigned)((now-last_tick)/5);
+    unsigned ticks=since(now,last_tick)/5;
     last_tick+=5ULL*ticks;
     if (speaking && speech_done()) stop_voice();
     shipment_phase=shipment_advance(ticks,input,speaking,shipment_page,shipment_palette,shipment_cue);
     if (shipment_phase<=0) {
-        int result=shipment_phase<0 ? -1 : shipment_status;
+        int failed=shipment_phase<0;
         shipment_phase=0;
         effect(0);
-        present_play(window,result);
+        present_play(window,failed ? -1 : play_shipment_reaction()); /* 135E3 */
     } else InvalidateRect(window,NULL,FALSE);
 }
 
@@ -524,7 +577,7 @@ static void update_at(HWND window,ULONGLONG now)
         menu_tick=now;
     }
     if (hud_view_frame(NULL)) {
-        if (!paused && hud_view_advance((unsigned)(now-last_tick))) InvalidateRect(window,NULL,FALSE);
+        if (!paused && hud_view_advance(since(now,last_tick))) InvalidateRect(window,NULL,FALSE);
         last_tick=now;
         return;
     }
@@ -541,7 +594,15 @@ static void update_at(HWND window,ULONGLONG now)
     else if (!paused) {
         unsigned ticks=(unsigned)((now-notice_tick)/5);
         notice_tick+=5ULL*ticks;
-        present_status(window,0,finish_slot_notice(ticks));
+        int status=finish_slot_notice(ticks);
+        /* 1B383 close_menu ends 1B35A, and the clock runs on the next
+           1D815 pass. present_play has restarted the window clock past
+           NOW, so going on to this pass's elapsed counts would wrap them
+           (some 6041 phases, over 377 days, in one 1EF6A call). */
+        if (status) {
+            present_status(window,0,status);
+            return;
+        }
     }
     poll_special_voice();
     if (speaking && speech_done()) {
@@ -554,7 +615,7 @@ static void update_at(HWND window,ULONGLONG now)
     }
     if (transmissions_open() && transmission_busy()) {
         if (paused) last_tick=now;
-        unsigned ticks=(unsigned)((now-last_tick)/5);
+        unsigned ticks=since(now,last_tick)/5;
         last_tick+=ticks*5ULL;
         if (paused) return;
         time_interrupt(ticks,1);
@@ -566,7 +627,7 @@ static void update_at(HWND window,ULONGLONG now)
         return;
     }
     if (attacking) {
-        unsigned delta=(unsigned)(now-last_tick);
+        unsigned delta=since(now,last_tick);
         last_tick=now;
         if (!paused) {
             if (battle_tick(delta,page,palette)<=0) finish_attack(window);
@@ -578,7 +639,7 @@ static void update_at(HWND window,ULONGLONG now)
     if (book_shown() && book_frame(NULL)) {
         if (!paused) {
             /* 1C108 holds the timed callbacks while the page turns. */
-            book_animate((unsigned)(now-last_tick));
+            book_animate(since(now,last_tick));
             InvalidateRect(window,NULL,FALSE);
         }
         last_tick=now;
@@ -589,7 +650,7 @@ static void update_at(HWND window,ULONGLONG now)
         if (!paused) {
             /* 1D815's 1D9D2 runs 10A16 on every pass, here or in the
                routed pass that follows (timer_pass). */
-            dispatch_screen_callbacks((unsigned)(now-last_tick));
+            dispatch_screen_callbacks(since(now,last_tick));
             int result=visions_tick(0);
             if (result<0) present_play(window,result);
         }
@@ -603,7 +664,7 @@ static void update_at(HWND window,ULONGLONG now)
     }
     if (finale_running()) {
         if (!paused) {
-            unsigned delta=(unsigned)(now-last_tick);
+            unsigned delta=since(now,last_tick);
             /* 1C108 holds the timed callbacks while it dissolves. */
             if (!finale_transition()) dispatch_screen_callbacks(delta);
             /* 1541F, the overview that opcode 0E pops up (transition 6).
@@ -616,12 +677,12 @@ static void update_at(HWND window,ULONGLONG now)
         return;
     }
     if (mirror_open() && !paused) {
-        dispatch_screen_callbacks((unsigned)(now-last_tick));
+        dispatch_screen_callbacks(since(now,last_tick));
         last_tick=now;
         static ULONGLONG frame;
-        if ((now-start_ms)/80!=frame) {
-            frame=(now-start_ms)/80;
-            mirror_draw(page,palette,(unsigned)(now-start_ms));
+        if (since(now,start_ms)/80!=frame) {
+            frame=since(now,start_ms)/80;
+            mirror_draw(page,palette,since(now,start_ms));
             /* Port redraw: the panel covered the rows of 20C2 or 20B6,
                which 1D397 repaints from the top table. */
             refresh_command_menu();
@@ -630,14 +691,14 @@ static void update_at(HWND window,ULONGLONG now)
         return;
     }
     if (play_reporting()) {
-        if (!paused) dispatch_screen_callbacks((unsigned)(now-last_tick));
+        if (!paused) dispatch_screen_callbacks(since(now,last_tick));
         if (!paused && play_report_animating()) {
-            int result=play_equipment_tick((unsigned)(now-last_tick));
+            int result=play_equipment_tick(since(now,last_tick));
             if (result) { present_play(window,result); return; }
             InvalidateRect(window,NULL,FALSE);
         }
         if (!paused && play_reporting()) {
-            int changed=map_report_tick(page,(unsigned)(now-last_tick));
+            int changed=map_report_tick(page,since(now,last_tick));
             if (map_chief_step(page,palette) || changed)
                 InvalidateRect(window,NULL,FALSE);
         }
@@ -646,7 +707,7 @@ static void update_at(HWND window,ULONGLONG now)
     }
     if (play_on_map() || globe_open()) {
         if (paused) last_tick=now;
-        unsigned ticks=(unsigned)((now-last_tick)/5);
+        unsigned ticks=since(now,last_tick)/5;
         last_tick+=5ULL*ticks;
         if (ticks) {
             if (loop_routed()) time_interrupt(ticks,1);
@@ -668,19 +729,19 @@ static void update_at(HWND window,ULONGLONG now)
     }
     /* 1554A. The dispatch inset opens with transition 6. 16B34 stays in
        the list under the overview, which hides the detail markers. */
-    if (dispatch_open() && !paused) dispatch_screen_callbacks((unsigned)(now-last_tick));
-    if (dispatch_open() && !paused && map_inset_zoom_tick((unsigned)(now-last_tick)))
+    if (dispatch_open() && !paused) dispatch_screen_callbacks(since(now,last_tick));
+    if (dispatch_open() && !paused && map_inset_zoom_tick(since(now,last_tick)))
         InvalidateRect(window,NULL,FALSE);
     if (destination_open()) {
-        if (!paused) dispatch_screen_callbacks((unsigned)(now-last_tick));
-        if (!paused && play_destination_tick((unsigned)(now-last_tick)))
+        if (!paused) dispatch_screen_callbacks(since(now,last_tick));
+        if (!paused && play_destination_tick(since(now,last_tick)))
             InvalidateRect(window,NULL,FALSE);
         last_tick=now;
         return;
     }
     if (flying()) {
         if (paused) { last_tick=now; return; }
-        unsigned elapsed=(unsigned)(now-last_tick);
+        unsigned elapsed=since(now,last_tick);
         if (session.flight_updates) {
             /* 1EF6A supplies CE7A. 1D851 advances the film and world. */
             time_interrupt(elapsed/5,0);
@@ -708,7 +769,7 @@ static void update_at(HWND window,ULONGLONG now)
         return;
     }
     if (!paused && play_in_room() && playing()) {
-        unsigned ticks=(unsigned)((now-last_tick)/5);
+        unsigned ticks=since(now,last_tick)/5;
         unsigned before=game_time();
         /* 10B45 is dispatched by the room callback list. */
         if (world.battle && ticks) InvalidateRect(window,NULL,FALSE);
@@ -743,17 +804,17 @@ static void update_at(HWND window,ULONGLONG now)
     } else {
         /* 1D815 runs 1D9D2 on the remaining screens too, where 1A7C2
            moves a speaker's lips. */
-        if (!paused && !dispatch_open()) dispatch_screen_callbacks((unsigned)(now-last_tick));
+        if (!paused && !dispatch_open()) dispatch_screen_callbacks(since(now,last_tick));
         last_tick=now;
     }
     if (closing_action && !paused) {
-        if (!portrait_finish_action((unsigned)(now-start_ms),page,palette))
+        if (!portrait_finish_action(since(now,start_ms),page,palette))
             present_play(window,pending_answer<0 ? play_speak(speaker) : play_answer(pending_answer));
         InvalidateRect(window,NULL,FALSE);
         return;
     }
     if (!paused && (play_speaking() || play_flight_remark() || play_actor_menu())) {
-        unsigned elapsed=(unsigned)(now-start_ms);
+        unsigned elapsed=since(now,start_ms);
         int result=portrait_step(elapsed,page,palette);
         int changed=result>0 || portrait_voice_drawn();
         if (changed)
@@ -767,7 +828,7 @@ static RECT viewport(HWND window)
     RECT r;
     GetClientRect(window,&r);
     int w = r.right, h = r.bottom;
-    int aspect = square_pixels ? 200 : 240;
+    int aspect = 240;
     if (w * aspect > h * 320)
         w = h * 320 / aspect;
     else
@@ -782,7 +843,6 @@ static RECT viewport(HWND window)
 static void present_move(HWND window,unsigned pending,int status)
 {
     if (pending && !world.pending_shipment && world.site==1 && world.room==8 && status>0) {
-        shipment_status=status;
         last_tick=clock_ms();
         update_shipment(window,last_tick,0);
     } else present_play(window,status);
@@ -1035,6 +1095,10 @@ static void timer_pass(HWND window,ULONGLONG now)
         timer_step(window,at);
         if (last_tick!=at) break; /* a screen that keeps its own clock */
     }
+    /* A wait within the pass (1E387 wait_ticks, such as 1361C's 75 ticks
+       before a flight remark) moves the clock past NOW, and present_play
+       restarts it. A step back in time would wrap every elapsed count. */
+    if (last_tick>now) now=last_tick;
     timer_step(window,now);
 }
 
@@ -1214,6 +1278,10 @@ static void paint(HWND window)
         for (int row=159;row<200;++row)
             for (int col=92;col<228;++col) pixels[320*row+col]=colors[front[320*row+col]];
     }
+    /* Port: enhancement, map_zoom_win.c: a zoomed map paints itself. */
+    int zoomed=map_zoom_begin(!transition && !shipment_phase);
+    if (!zoomed && !transition && !shipment_phase) map_zoom_overlay(pixels); /* Port: enhancement */
+    if (map_zoom_title_changed()) set_title(window,window_title);            /* Port: enhancement */
     int cx,cy;
     if (!notice && !transition && !shipment_phase && runtime.cursor_visible>=0 && playing() && !rescue_sun_running() && !rescue_running() && input_position(window,view,&cx,&cy)) {
         unsigned cmd=play_actor_menu() && !play_reporting() ?
@@ -1221,7 +1289,8 @@ static void paint(HWND window)
         if (!moving && !attacking && !book_replaying() &&
             !finale_running() && !session.scripted_scene && !runtime.menu_rows)   /* 1D50F owns DCE7 */
             highlight_command(pixels,cx,cy,cmd);
-        hud_cursor(pixels,cx,cy,hud_cursor_shape(cx,cy));
+        if (zoomed) map_zoom_cursor(window,view,cx,cy,hud_cursor_shape(cx,cy)); /* Port: enhancement */
+        else hud_cursor(pixels,cx,cy,hud_cursor_shape(cx,cy));
     }
     info.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
     info.bmiHeader.biWidth = 320;
@@ -1229,7 +1298,8 @@ static void paint(HWND window)
     info.bmiHeader.biPlanes = 1;
     info.bmiHeader.biBitCount = 32;
     SetStretchBltMode(dc,COLORONCOLOR);
-    StretchDIBits(dc,x,y,w,h,0,0,320,200,pixels,&info,DIB_RGB_COLORS,SRCCOPY);
+    if (!zoomed || !map_zoom_present(dc,view,pixels,dac))   /* Port: enhancement */
+        StretchDIBits(dc,x,y,w,h,0,0,320,200,pixels,&info,DIB_RGB_COLORS,SRCCOPY);
     ExcludeClipRect(dc,x,y,x+w,y+h);
     FillRect(dc,&r,(HBRUSH)GetStockObject(BLACK_BRUSH));
     EndPaint(window,&ps);
@@ -1329,7 +1399,7 @@ static LRESULT dispatch_window_event(HWND window,UINT message,WPARAM key,LPARAM 
         if (shipment_phase) { update_shipment(window,clock_ms(),1); return 0; }
         /* The console's Cancel is its row (129D4); no key closes it. */
         if (transmissions_open() && transmission_busy() &&
-            (message!=WM_KEYDOWN || (key!='P' && key!=VK_F11))) {
+            (message!=WM_KEYDOWN || (key!='P' && key!=VK_F11 && key!=VK_F2))) { /* Port: enhancement, F2 */
             stop_voice();
             return 0;
         }
@@ -1338,10 +1408,26 @@ static LRESULT dispatch_window_event(HWND window,UINT message,WPARAM key,LPARAM 
     case WM_PAINT: paint(window); return 0;
     case WM_TIMER: {
         ULONGLONG now=clock_ms();
+        timer_handled=now;
         timer_pass(window,now);
         return 0;
     }
     case WM_DESTROY: PostQuitMessage(0); return 0;
+    case WM_SIZE:
+        /* Port: the letterbox moves with the size (fullscreen included). */
+        InvalidateRect(window,NULL,FALSE);
+        return 0;
+    case WM_SYSKEYDOWN:
+        /* Port: Alt+Enter toggles borderless fullscreen, as F11 does. */
+        if (key==VK_RETURN && (param & (1L<<29))) {
+            if (!(param & (1L<<30))) toggle_fullscreen(window);
+            return 0;
+        }
+        break;
+    case WM_SYSCHAR:
+        /* Port: eat Alt+Enter's character so DefWindowProc does not beep. */
+        if (key=='\r' && (param & (1L<<29))) return 0;
+        break;
     case WM_LBUTTONDOWN:
         /* A press whose handler the port has not routed yet goes on to
            click(); hud_press_control a second time is the same press. */
@@ -1412,7 +1498,8 @@ static LRESULT dispatch_window_event(HWND window,UINT message,WPARAM key,LPARAM 
         else if (!flying() && !defeat_open()) change_scene(window,scene_index()-(play_in_room() && !playing())); return 0;
     case WM_KEYDOWN:
         if (param & (1L<<30)) return 0;
-        /* F1 (this help) and F11 (fullscreen) are the window's. */
+        /* F1 (this help), F2 (enhancements) and F11 (fullscreen) are
+           the window's. */
         if (key==VK_F1) {
             int resume = !paused;
             if (resume) pause_movie();
@@ -1422,11 +1509,17 @@ static LRESULT dispatch_window_event(HWND window,UINT message,WPARAM key,LPARAM 
                 "Space / Enter    Left button at the pointer\n"
                 "P    Pause, then any key to resume\n"
                 "Esc    Skip the introduction or a film\n"
-                "F11    Fullscreen",
+                "F2    Enhancements on or off (port addition)\n"
+                "With enhancements, strategy map:\n"
+                "Wheel    Zoom in and out\n"
+                "Right / middle drag    Pan the map\n"
+                "Arrow keys    Pan the map (the keypad still moves the pointer)\n"
+                "F11 / Alt+Enter    Fullscreen",
                 "Dune CD - Controls",MB_OK);
             if (resume) pause_movie();
             return 0;
         }
+        if (key==VK_F2) { toggle_enhancements(window); return 0; } /* Port: enhancement */
         if (key==VK_F11) { toggle_fullscreen(window); return 0; }
         /* 1DF1E and 1DD63 poll 1DE7B with the key held; CE80 is clear
            in the opening, whose keys input_win.c gives to 1DD63. */
@@ -1502,6 +1595,9 @@ static int menu_changed(int previous,const unsigned *commands)
 static LRESULT CALLBACK window_proc(HWND window,UINT message,WPARAM key,LPARAM param)
 {
     if (input_ignore_mouse(message)) return 0;
+    /* Port: enhancement, map_zoom_win.c: the wheel, the middle drag and
+       the zoomed map's pointer in 1x coordinates. */
+    if (map_zoom_message(window,viewport(window),message,key,&param)) return 0;
     if (message==WM_DESTROY) menu_motion_cancel();
     input_keyboard(message,key,param);
     /* A fire key released during the pause still releases the button. */
@@ -1537,6 +1633,11 @@ int window_campaign(HWND);
 void observe_audio_wait(void);
 void window_start_ride(HWND window) { present_play(window,event_worm()); }
 #endif
+/* The waits move the window clock on, as the real wait_tick does. */
+void window_real_waits(int on)
+{
+    real_waits=on;
+}
 void window_elapse(HWND window,unsigned ticks)
 {
     ULONGLONG now=last_tick+5ULL*ticks;
@@ -1674,8 +1775,8 @@ static void press_opening_key(void)
 }
 
 /* 1DED6 and 1DEE0 spin while IRQ 1 sets the keys and IRQ 0 moves CE7A:
-   a turn is one key or one tick. The mouse is ignored; F11 is the
-   window's. The window tests post the keys first: without one the
+   a turn is one key or one tick. The mouse is ignored; F2 and F11 are
+   the window's. The window tests post the keys first: without one the
    pause lets go and pause_stuck tells. */
 static void pause_tick(void)
 {
@@ -1690,7 +1791,15 @@ static void pause_tick(void)
             }
             if (msg.message==WM_KEYDOWN || msg.message==WM_KEYUP) {
                 if (msg.message==WM_KEYDOWN && msg.wParam==VK_F11) toggle_fullscreen(msg.hwnd);
-                else input_keyboard(msg.message,msg.wParam,msg.lParam);
+                else if (msg.message==WM_KEYDOWN && msg.wParam==VK_F2) { /* Port: enhancement */
+                    if (!(msg.lParam&(1L<<30))) toggle_enhancements(msg.hwnd);
+                } else input_keyboard(msg.message,msg.wParam,msg.lParam);
+                return;
+            }
+            /* Port: Alt+Enter toggles fullscreen in the pause as F11 does. */
+            if (msg.message==WM_SYSKEYDOWN && msg.wParam==VK_RETURN &&
+                (msg.lParam&(1L<<29)) && !(msg.lParam&(1L<<30))) {
+                toggle_fullscreen(msg.hwnd);
                 return;
             }
             if ((msg.message>=WM_KEYFIRST && msg.message<=WM_KEYLAST) ||
@@ -1738,6 +1847,13 @@ static void wait_tick(void)
 #endif
         press_opening_key();
         time_interrupt(1,1);
+#ifdef DUNE_WINDOW_TEST
+        /* window_real_waits: the window clock runs on as below. */
+        if (testing && real_waits) {
+            last_tick+=5;
+            if (test_clock<last_tick) test_clock=last_tick;
+        }
+#endif
         return;
     }
     press_opening_key();
@@ -1927,10 +2043,38 @@ static void set_cursor_bounds(unsigned ax,unsigned bx,unsigned cx,unsigned dx)
     (void)ax; (void)bx; (void)cx; (void)dx;              /* 1E659 */
 }
 
+/* Port: DUNE.CFG beside DUNE.DAT over the startup defaults, except in
+   the tests. A saved language that will not load gives way to the
+   command line's. */
+static int load_settings(void)
+{
+    uint8_t language=runtime.language;
+    if (!testing && settings_open(data_path)) settings_load();
+    if (text_language(runtime.language)) return 1;
+    runtime.language=language;
+    return text_language(language);
+}
+
+#ifndef DUNE_WINDOW_TEST
+/* Port: enhancement. --enhanced or /enhanced among the arguments, which
+   1E4AD passes over as an unknown word. */
+static int enhanced_switch(const char *args)
+{
+    for (const char *at=args;at && *at;) {
+        while (*at==' ' || *at=='\t') ++at;
+        size_t length=strcspn(at," \t");
+        if ((length==10 && !_strnicmp(at,"--enhanced",10)) ||
+            (length==9 && !_strnicmp(at,"/enhanced",9))) return 1;
+        at+=length;
+    }
+    return 0;
+}
+#endif
+
 /* 10000. Port: WinMain supplies the PSP tail and the message loop. */
 int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
 {
-    WNDCLASSA wc = {0};
+    WNDCLASSEXA wc = {sizeof wc};
     RECT r = {0,0,960,720};
     MSG msg = {0};
     (void)previous;
@@ -1938,12 +2082,15 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
     parse_command_line(args);                         /* 1E4AD */
     testing=!strcmp(args,"--smoke-test");
     force_midi=!strcmp(args,"--midi");
+#ifndef DUNE_WINDOW_TEST
+    if (!testing) enhancements_command_line(enhanced_switch(args)); /* Port: enhancement */
+#endif
     SystemPlatform system={ open_data,open_video,calibrate_stick,init_mouse,install_timer,
                             init_resource_cache,attach_video_timer,set_cursor_bounds,
                             testing ? NULL : &window_sound };
     if (!init_system(&system) ||                      /* 1E594 */
         !init_game_data(testing ? 42 : (unsigned short)(GetTickCount64()/55)) || /* 100B0 */
-        !text_language(runtime.language)) {
+        !load_settings()) {
         MessageBoxA(NULL,"Could not load DUNE.DAT. Put dune.exe beside it.",
                     "Dune CD",MB_ICONERROR);
         archive_close();
@@ -1969,11 +2116,32 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
     wc.hInstance = instance;
     wc.lpfnWndProc = window_proc;
     wc.hCursor = LoadCursor(NULL,IDC_ARROW);
+    /* Port: icon resource 1 from src/dune.rc. Test builds have none and keep the default. */
+    wc.hIcon = (HICON)LoadImageA(instance,MAKEINTRESOURCEA(1),IMAGE_ICON,
+        GetSystemMetrics(SM_CXICON),GetSystemMetrics(SM_CYICON),0);
+    wc.hIconSm = (HICON)LoadImageA(instance,MAKEINTRESOURCEA(1),IMAGE_ICON,
+        GetSystemMetrics(SM_CXSMICON),GetSystemMetrics(SM_CYSMICON),0);
     wc.lpszClassName = "DuneCD";
-    if (!RegisterClassA(&wc)) return 1;
+    if (!RegisterClassExA(&wc)) return 1;
     AdjustWindowRect(&r,WS_OVERLAPPEDWINDOW,FALSE);
+    int left=CW_USEDEFAULT, top=CW_USEDEFAULT, width=r.right-r.left, height=r.bottom-r.top;
+    RECT work;
+    /* Port: open with the picture's shape (viewport's 4:3), as large as
+       fits in half the work area each way, centred. The tests keep 960x720. */
+    if (!testing && SystemParametersInfoA(SPI_GETWORKAREA,0,&work,0)) {
+        int aspect=240;
+        int cw=(work.right-work.left)/2, ch=(work.bottom-work.top)/2;
+        if (cw*aspect > ch*320) cw=ch*320/aspect;
+        else ch=cw*aspect/320;
+        RECT client={0,0,cw,ch};
+        AdjustWindowRect(&client,WS_OVERLAPPEDWINDOW,FALSE);
+        width=client.right-client.left;
+        height=client.bottom-client.top;
+        left=work.left+(work.right-work.left-width)/2;
+        top=work.top+(work.bottom-work.top-height)/2;
+    }
     HWND window = CreateWindowA(wc.lpszClassName,"Dune CD",WS_OVERLAPPEDWINDOW,
-        CW_USEDEFAULT,CW_USEDEFAULT,r.right-r.left,r.bottom-r.top,NULL,NULL,instance,NULL);
+        left,top,width,height,NULL,NULL,instance,NULL);
     if (!window) return 1;
     wait_window=window;
     play_set_waits(&window_waits);
@@ -2277,6 +2445,13 @@ int WINAPI WinMain(HINSTANCE instance,HINSTANCE previous,LPSTR args,int show)
     while (GetMessageA(&msg,NULL,0,0)>0) {
         TranslateMessage(&msg);
         DispatchMessageA(&msg);
+        /* Port: enhancement, map_zoom_win.c. Windows posts WM_TIMER only
+           when no input or paint is pending, and a zoomed paint takes long
+           enough that a moving mouse always has the next move queued: the
+           clock, and with it the music's feed (fm_pump), would stop until
+           the mouse rests. Late by TIMER_OVERDUE, the tick runs here. */
+        if (map_zoom_shown() && clock_ms()-timer_handled>=TIMER_OVERDUE)
+            SendMessageA(window,WM_TIMER,1,0);
     }
     stop_voice();
     finale_close();

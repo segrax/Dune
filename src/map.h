@@ -24,7 +24,7 @@ void map_instruction_panel(uint8_t *page);
 /* Overview rows cover signed latitudes -87 through 87. */
 void map_terrain_row(uint8_t *out,int longitude,int y,int columns);
 /* 180DF. Draws the prompt and opens the dispatch inset through 1541F. */
-int show_march_prompt(uint8_t *page,unsigned *pal,unsigned id,int selected);
+int show_march_prompt(uint8_t *page,unsigned *pal,unsigned id);
 /* 1541F and 1542F for the dispatch inset. 1542F keeps the centre. */
 int center_overview_on_detail_map(uint8_t *page,unsigned *pal);
 int redraw_region_overview(uint8_t *page,unsigned *pal);

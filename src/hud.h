@@ -9,6 +9,9 @@ void hud_restore_book_arrow(uint8_t *screen,unsigned *pal);
 int hud_prepare_initial_panel(uint8_t *screen,unsigned *pal);
 /* 1D1F2 draw_panel_items, the first COUNT items from 1AE6. */
 int hud_draw_panel_items(uint8_t *screen,unsigned *pal,unsigned count);
+/* 1D1F2 draw_panel_items, COUNT items from ITEM over a loaded sheet. */
+int hud_draw_item_list(const uint8_t *tiles,size_t size,uint8_t *screen,
+                       const PanelControl *item,unsigned count);
 /* 1D7AD draw_book_panel_controls, then 1D72B set_direction_panel of 1E1A. */
 int hud_book_controls(uint8_t *screen,unsigned *pal);
 int hud_refresh_clock(uint8_t *screen,unsigned *pal);

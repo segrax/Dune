@@ -582,15 +582,23 @@ static int draw_frame(unsigned *palette)
 }
 
 /* 1A25B. Each row has a phrase key followed by the COMMAND text,
-   x, y and ink/background pair to place on the raised panel. */
+   x, y and ink/background pair to place on the raised panel.
+   1A276 adds 4*(47D0h-1)+2 to the strip in BH (nothing for 47D0h=0)
+   before 1A284 and 1A288 store the state and row. 47D0h is the
+   speaker 191A0 loaded at 19FF3, before 1A03F runs this action.
+   For the debt row (38h) DOS starts from 10h, which selects the
+   lowering strip of the next merchant and then expands its FFh
+   terminator as a part. Use the price row's 0Ah for both. */
 void portrait_action(unsigned phrase)
 {
     for (unsigned i=0;i<sizeof gestures/sizeof *gestures;++i) {
         const PortraitGesture *row=&gestures[i];
         if (row->phrase>phrase) break;
         if (row->phrase!=phrase) continue;
-        session.action_detail=(uint16_t)i;
-        session.action=row->command==56 ? 0x1001 : 0x0a01;
+        unsigned strip=0x0a;                              /* 1A261 */
+        if (appearance) strip+=4*(appearance-1)+2;        /* 1A276 */
+        session.action_detail=(uint16_t)i;                /* 1A288 */
+        session.action=(uint16_t)((strip&255)<<8|1);      /* 1A284 */
         return;
     }
 }
@@ -1754,18 +1762,6 @@ static void reload_speaker_sheet(void)
     load_portrait_animation(speaker,speaker_record(speaker));
 }
 
-/* 1A276 adds 4*(47D0h-1)+2 to the strip in 47E2h before 1A284 and
-   1A288 store the state and row, which portrait_action has already
-   chosen. Only the merchant's sheet has the six raise and lower pairs.
-   For the debt row DOS also keeps the 10h base, which selects the
-   lowering strip of the next merchant and then expands its FFh
-   terminator as a part. Use the price row's strip for both. */
-static void offset_gesture_strip(void)
-{
-    if (loaded_sheet==13 && (session.action&255)==1)
-        session.action=(uint16_t)(((0x0a+4*(appearance-1)+2)<<8)|1);
-}
-
 /* 17AD9 reads the very first frame of the appearance's sequence.
    The report skips the ordinary idle-strip selection at 1994F. */
 static void select_report_frame(void)
@@ -1797,7 +1793,6 @@ static int load_face(unsigned actor, unsigned troop, int report)
     actor_id=(int)loaded_sheet;
     for (unsigned i=0;i<5;++i) digit_parts[i]=i;
     portrait_protect(0,0,0,0);
-    offset_gesture_strip();
     report_inset=report;
     timer_tick=tick=0;
     closing=0;

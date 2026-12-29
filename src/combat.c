@@ -324,8 +324,9 @@ static Troop *prisoner(void)
     return t;
 }
 
-/* 19584. Each helper can reduce the prisoner's resistance once per
-   visit. The original tests the sign bit after subtracting 41. */
+/* 19584. Each helper can reduce the prisoner's resistance once until
+   1316E (131DB) clears EE again, i.e. once per conversation. The
+   original tests the sign bit after subtracting 41. */
 /* 19584 overpower_prisoner, the reply of the companion at 47A2. Each
    companion shakes the captain [4768] once (bit EE); when his morale ED
    turns negative he joins (task bit 10h, actor 12 flag 10h). The shared
@@ -352,16 +353,17 @@ int overpower_prisoner(DialogueLine *line)
     return found;
 }
 
-/* The port's entry for menu row 156: the guards of the command, then the
-   speaker's record as 47C4 and 47A2. */
+/* The port's entry for menu row 156: the speaker's record as 47C4 and
+   47A2. 190BD offers the row to every companion but 12 while actor 12 is
+   present ([12] bit 1000h) and [10A7] bit 10h is clear; 19584 then runs
+   without testing the troop at 4768, so only those conditions apply. */
 int combat_overpower(unsigned speaker, DialogueLine *line)
 {
     if (!line)
         return -1;
     *line = (DialogueLine){0};
-    Troop *t = prisoner();
-    if (!t || speaker >= 16 || speaker == 12 ||
-        !(world.present & (1u << speaker)) || (world.actors[12].flags & 16))
+    if (speaker >= 16 || speaker == 12 ||                 /* 190BD */
+        !(world.present & (1u << 12)) || (world.actors[12].flags & 16))
         return 0;
     session.speaker = (uint16_t)speaker;
     session.actor_offset = (uint16_t)(offsetof(World, actors) + speaker * sizeof(Actor));

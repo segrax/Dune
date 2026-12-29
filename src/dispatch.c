@@ -176,7 +176,7 @@ int play_menu_transition(void)
 static char slot_labels[4][128];
 static int slot_labels_read;
 
-static const char *slot_row_label(uint16_t ax)
+const char *slot_row_label(uint16_t ax)
 {
     unsigned id=(ax&0x0fffu)-0x10fu;
     return slot_labels_read && id<4 ? slot_labels[id] : NULL;
@@ -202,7 +202,7 @@ void refresh_command_menu(void)
         }
         ++runtime.menu_rows;
         menu[cx]=ax;
-        hud_command_label(page,(int)cx,ax,slot_row_label(ax));
+        hud_command_label(page,(int)cx,ax,NULL);
     }
     if (cx<5) {
         uint16_t ax=0;
@@ -213,7 +213,7 @@ void refresh_command_menu(void)
         }
         for (; cx<5; ++cx, ax=0) {
             menu[cx]=ax;
-            hud_command_label(page,(int)cx,ax,slot_row_label(ax));
+            hud_command_label(page,(int)cx,ax,NULL);
         }
     }
     /* 1D410: DX=DC36, BX=DC38, jmp 1D50F. */

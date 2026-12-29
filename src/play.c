@@ -18,6 +18,7 @@
 #include "init.h"
 #include "flight.h"
 #include "messages.h"
+#include "settings.h"
 #include "transmission.h"
 #include "mirror.h"
 #include "music.h"
@@ -159,12 +160,15 @@ int play_aircraft(int x,int y)
 /* 12FFB. Local conversations keep the direction panel installed by
    the room. Use the same exits for drawing, cursor feedback and input. */
 static unsigned room_exits(void);
-/* The panel under a speaker's 1F7E: none for a chief, a transmission or
-   a notification, nor while a scene, the obituary, a battle or a flight
-   holds the view. */
+/* The panel under a speaker's 1F7E: none for a chief or a notification,
+   nor while a scene, the obituary, a battle or a flight holds the view.
+   A transmission's line keeps the room's: 1283A..1298B never redraw the
+   panel, so 1B8E holds the exits 12FFB gave the room, and a move there
+   closes 1FF2 through 12997 first (13F28 1D2BD). */
 static unsigned conversation_exits(void)
 {
-    if (speaker<0 || remote || transmission) return 0;
+    if (transmission) return room_exits();
+    if (speaker<0 || remote) return 0;
     if (session.scripted_scene || session.defeat || world.battle || world.flight) return 0;
     return room_exits();
 }
@@ -1203,7 +1207,10 @@ int play_speak(int actor)
        its answer. */
     if (play_choice_pending()) return 0;
     int speaking=play_speaking();
-    if (speaking && session.phrase_next) return continue_dialogue_line(); /* 1947F 47B6 */
+    if (speaking && session.phrase_next) {
+        prepare_dialogue_display();                     /* 19472 19F40 */
+        return continue_dialogue_line();                /* 1947F 47B6 */
+    }
     if (speaking && message_active()) return play_room();
     if (speaking) session.action=0;
     if (speaking && session.defeat) return play_room();
@@ -1223,6 +1230,10 @@ int play_speak(int actor)
         speaker=actor;
         reaction_only=0;
     }
+    /* 19472 (and 193DC's jmp to it): 19F40 puts back the balloon
+       margins 40, 16, 16, 16 off the map, which a troop report (17A41)
+       or a subtitle (18D69) may have changed since the last line. */
+    prepare_dialogue_display();                         /* 19472 19F40 */
     int result=dialogue_prepare_next(&line);
     /* 194C0: with no line left (the merchant's 194C3 restart is
        scan_dialogue's) close_menu takes 1F7E down; its close handler
@@ -1431,6 +1442,17 @@ static int capture_shipment(uint16_t entering_followers)
     return ok;
 }
 
+/* 135E3, the room reaction play_move held while the host ran the
+   shipment that 135E0 captured. */
+static DialogueLine shipment_reaction;
+
+int play_shipment_reaction(void)
+{
+    DialogueLine reaction=shipment_reaction;
+    memset(&shipment_reaction,0,sizeof shipment_reaction);
+    return play_react(&reaction);
+}
+
 int play_move(int direction)
 {
     if ((unsigned)direction>=4 || !(play_exits() & (1u<<direction))) return 0;
@@ -1454,8 +1476,14 @@ int play_move(int direction)
     }
     /* 135E3. The room reaction needs the returning actors' hit boxes.
        Its portrait and caption palette belong after both captures. */
-    if (pending && !world.pending_shipment && world.site==1 && world.room==8 &&
-        !capture_shipment(entering_followers)) return -1;
+    if (pending && !world.pending_shipment && world.site==1 && world.room==8) {
+        if (!capture_shipment(entering_followers)) return -1;
+        /* 135E0 runs 12566 to its end before 135E3 scans the reactions,
+           so the line (and its DC2B, which gates 12555's 1AB15 and
+           12619's 1AB4F) waits for play_shipment_reaction. */
+        shipment_reaction=reaction;
+        return 1;
+    }
     return play_react(&reaction);
 }
 
@@ -1802,6 +1830,30 @@ static int play_map_scroll(int direction)
     if (scroll_strategy_map(page,direction)) return redraw_region_overview(page,palette) ? 1 : -1;
     if (dispatch_open()) return -1;
     return reset_and_redraw_panned_map();
+}
+
+/* Port: enhancement, map_zoom_win.c. A click on the zoomed-out map
+   beyond the detail view moves the detail centre 197C/197E there, as
+   18831's scroll moves it by a step, and redraws through 18850. */
+int play_map_recentre(uint16_t lon,int lat)
+{
+    if (!play_on_map() && !play_reporting()) return 0;   /* a report ends, as at 18850 */
+    map_hide_popup(page);
+    ui.globe_longitude=lon;
+    ui.globe_latitude=(int16_t)lat;
+    return reset_and_redraw_panned_map();
+}
+
+/* Port: enhancement, map_zoom_win.c. Panning the zoomed dispatch inset
+   moves its centre 1980/1982 as 18858 moves it by a step, and 1542F
+   redraws the inset alone (play_map_scroll), so the report and its
+   march prompt stay. */
+int play_inset_recentre(uint16_t lon,int lat)
+{
+    if (!dispatch_open()) return 0;
+    ui.overview_longitude=lon;
+    ui.overview_latitude=(int16_t)(lat<-42 ? -42 : lat>42 ? 42 : lat);
+    return redraw_region_overview(page,palette) ? 1 : -1;
 }
 
 /* 18831 test al,1: the release re-fire (1D944, AL=0) does nothing. In
@@ -2416,6 +2468,15 @@ int play_choose_destination(int x,int y)
 int play_pan(int direction)
 {
     if (!destination_open() || !flight_pan(page,palette,direction)) return 0;
+    return destination_controls();
+}
+
+/* Port: enhancement, map_zoom_win.c. The picker's centre moved as
+   flight_pan's arrows move it, and redrawn as play_pan redraws. */
+int play_destination_recentre(uint16_t lon,int lat)
+{
+    if (!destination_open()) return 0;
+    if (!flight_wide_recentre(page,palette,lon,lat)) return -1;
     return destination_controls();
 }
 
@@ -3093,6 +3154,7 @@ void play_options(void)
 int close_options(void)
 {
     ui.saved_captions=ui.captions;                   /* 1A544 */
+    settings_save(); /* Port: DUNE.CFG keeps the panel and music menu choices. */
     clear_cursor_rectangle();                                    /* 1A547 */
     reset_input_handlers();                                      /* 1A54A */
     if (!present_screen_rectangle(page,options_backdrop,&mixer_bounds)) return -1; /* 1A54D */
@@ -3315,10 +3377,10 @@ int play_transmitting(void)
    commands and 12DD3 enters the room with the event 129BE left; a
    reaction (47A7) keeps the menu transition, otherwise 1D280. Port:
    play_room rebuilds the SAL background. 129AF's 1C08E left DBDA on the
-   front page, so 12EB2's D338 draws the room's arrows there and 12DD3
-   shows the back page over them, whose direction panel is still the
-   transmission's (the caller's panel): the arrows stay dimmed until the
-   next panel draw, while 1F0E holds the room's exits. */
+   front page (1D200 draws every item there), and 12DD3's 1C4CD shows
+   the back page over them, whose direction panel 128F2's 1C49A took
+   from the line's front page (the caller's panel): the room's arrows,
+   which the transmission never redrew. */
 int finish_transmission(const uint8_t panel[PANEL_HEIGHT][PANEL_WIDTH])
 {
     transmission=0;
@@ -3381,8 +3443,11 @@ int play_dispatch(int selection)
     if (speaker!=15) return 0;
     int entering=!dispatch_open();
     /* 18064, 180AC and 15975 leave the strategy map under the inset as it
-       is; only the overview is redrawn. */
-    if (!entering && map_next(selection-1,1)!=selection) return 0;
+       is; only the overview is redrawn. 18064 opens the inset whatever
+       site the map has selected (none after 15B1E or a scroll, 18853
+       15A9A with 0): the destination is picked on the inset (181EC). */
+    if (!entering && selection!=selected_site &&
+        map_next(selection-1,1)!=selection) return 0;
     unsigned id=chief();
     if (entering && id==3) troop_route_begin();
     selected_site=selection;
@@ -3390,7 +3455,7 @@ int play_dispatch(int selection)
        keep the inset centre; only 15B05 and 153F1 copy it again. */
     if (entering) {
         set_input_handlers(INPUT_INSET);    /* 18064 */
-        if (!show_march_prompt(page,palette,id,selection)) return 0;
+        if (!show_march_prompt(page,palette,id)) return 0;
         /* 18079 and 180A6. Only prospectors can queue further stops. */
         if (id==3) show_menu_with_selection(MENU_PROSPECTOR_INSET,CLOSE_INSET,prepare_prospector_menu());
         else show_command_menu(MENU_INSET,CLOSE_INSET);
@@ -3513,7 +3578,8 @@ int play_send_troop(void)
     if (!dispatch_open()) return 0;
     unsigned id=chief();
     int target=selected_site;
-    if (id==3 && !session.route_count && !troop_route_add((unsigned)target)) return 0;
+    /* 18214 182B7 first; for the prospectors an empty route (11D3=0,
+       18233) then takes the refusal below: 18246 D2E2 closes the inset. */
     if (close_overview_refresh_troop_report()<0) return -1;
     int result=id==3 ? troop_route_commit(&response) : troop_move(id,(unsigned)target,&response);
     if (result<0) return -1;
@@ -3530,6 +3596,25 @@ int play_send_troop(void)
     restore_map_input();        /* 18250 */
     install_strategy_commands(); /* 18253 jmp 1878C */
     return 1;
+}
+
+/* Port: enhancement, map_zoom_win.c's group move. The order a send of
+   troop ID to SITE gives (18214 above) without its report or inset:
+   the troop must be one the map lets the player contact (17BE0's
+   report), then 182DA asks the chief (event 11) and 184A6 departs, so
+   the march, its time and its arrival are the game's own. The
+   prospectors' route becomes the one stop, as a send with a fresh
+   route of it (18082, 18256, 18221). The chief's reply is not shown.
+   Returns 1 when the troop marches, 0 when it may not or refuses, -1
+   for invalid script data. */
+int play_group_move(unsigned id,int site)
+{
+    DialogueLine response;
+    if (!play_on_map() || site<1 || site>70 || !map_troop_contact(id)) return 0;
+    if (id!=3) return troop_move(id,(unsigned)site,&response);
+    troop_route_clear();
+    if (!troop_route_add((unsigned)site)) return 0;
+    return troop_route_commit(&response);
 }
 
 /* 186CC cycles allied troops in map order. */

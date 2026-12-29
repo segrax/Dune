@@ -20,7 +20,9 @@
 #include "troops.h"
 #include "economy.h"
 #include "story.h"
+#include "map_wide.h"  /* Port: enhancement */
 
+#include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -1971,10 +1973,11 @@ static int march_prompt(uint8_t *page,unsigned *pal,uint16_t phrase,int voiced)
 }
 
 /* 18064 and 18082 enter 180DF with phrase 54h, or 55h for the
-   prospectors. */
-int show_march_prompt(uint8_t *page,unsigned *pal,unsigned id,int selected)
+   prospectors. Neither reads a selected site: the destination is
+   picked on the inset afterwards (181EC). */
+int show_march_prompt(uint8_t *page,unsigned *pal,unsigned id)
 {
-    if (!id || id>67 || !visible(selected)) return 0;
+    if (!id || id>67) return 0;
     /* The chief that 17A9C stored, for a dispatch the port opens here. */
     report_chief=id;
     return march_prompt(page,pal,(uint16_t)(id==3 ? 85 : 84),1);
@@ -2244,6 +2247,11 @@ static int open_chief_report_panel(uint8_t *page,unsigned *pal,unsigned id,unsig
         overview_rectangle.left=0x5c;
         overview_rectangle.top=report_y<0x4c ? 0x0e : 0x1e;
     }
+    /* 17A41: the margins of rect 2244, which 18CF5 leaves to 18F28. */
+    session.margin_left=0;
+    session.margin_right=5;
+    session.margin_top=0;
+    session.margin_bottom=1;
     int y=report_top;
     if (report_x<0) report_x=0;
     if (report_x>300) report_x=300;
@@ -2338,7 +2346,11 @@ int map_open_troop_report(uint8_t *page,unsigned *pal,unsigned id,unsigned voice
     session.moving_troop=(uint16_t)offset;                     /* 17BAD */
     memcpy(page,below_popup,sizeof below_popup);
     memcpy(pal,map_palette,sizeof map_palette);
-    return open_chief_report_panel(page,pal,id,voice,section); /* 17BB1 */
+    if (!open_chief_report_panel(page,pal,id,voice,section)) return 0; /* 17BB1 */
+    /* 17BB4: off the map (46EB clear) 19F40 sets the balloon margins
+       again for the report's phrase. */
+    prepare_dialogue_display();
+    return 1;
 }
 
 /* 188E1 with 479E at 2244: 18FD1 fills the text rectangle of a kept
@@ -3449,4 +3461,400 @@ void configure_strategy_map_commands(unsigned commands[5])
         if (!map_sprite_count) commands[1]|=COMMAND_DISABLED;
     }
     for (int i=1;i<5;++i) ui.strategy_menu[i].text=(uint16_t)commands[i];
+}
+
+/* Port: enhancement, map_wide.h. The detail map's sprites past 46E3 for
+   the window's zoomed views. Nothing here writes game state. */
+void map_wide_centre(uint16_t *lon,int *lat)
+{
+    *lon=centre_lon;
+    *lat=centre_lat;
+}
+
+const uint8_t *map_wide_backdrop(void)
+{
+    return landscape;
+}
+
+/* Port: enhancement. The whole-list steps of 16B34 (3 calls in 4 step
+   the focus ring alone) counted from 46F6, which wraps at 256; read
+   often enough (each paint and window tick) none is missed. */
+unsigned map_wide_marker_clock(void)
+{
+    static unsigned steps;
+    static int last=-1;
+    int phase=session.marker_phase;
+    if (last>=0) steps+=(unsigned)(((last+(uint8_t)(phase-last))>>2)-(last>>2));
+    last=phase;
+    return steps;
+}
+
+/* Port: enhancement. A troop without an entry as 1C5CF would have
+   spawned it and 16B34 stepped it STEPS times: its sprite and top left
+   corner *X,*Y about its centre X,Y. The random first frame of 1C5CF is
+   the troop's number instead, so neighbours still differ. 0 if ONMAP has
+   no frame 0. */
+static int wide_troop_frame(const uint8_t *frames,unsigned id,unsigned steps,int *x,int *y,
+                            unsigned *sprite)
+{
+    static uint8_t *art;
+    static size_t size;
+    static int loaded;
+    if (!loaded) {
+        loaded=1;
+        art=archive_load("ONMAP.HSQ",&size);
+    }
+    const SpriteHeader *h=art ? sheet_sprite(art,size,frames[0]) : NULL;
+    if (!h) return 0;
+    *x-=(h->width_flags&0x0fff)>>1;   /* 1C60B */
+    *y-=h->height>>1;
+    *sprite=frames[0];
+    unsigned count=1;
+    while (frames[3*count]) ++count;
+    if (count<2 || !steps) return 1;
+    unsigned first=id%count, whole=steps/count, rest=steps%count;
+    int cx=0,cy=0;
+    for (unsigned i=0;i<count;++i) cx+=(int8_t)frames[3*i+1], cy+=(int8_t)frames[3*i+2];
+    *x+=(int)whole*cx;
+    *y+=(int)whole*cy;
+    for (unsigned i=0;i<rest;++i) {   /* 16B55: each step shows an entry and moves by it */
+        const uint8_t *p=frames+3*((first+i)%count);
+        *x+=(int8_t)p[1];
+        *y+=(int8_t)p[2];
+    }
+    *sprite=frames[3*((first+steps-1)%count)];
+    return 1;
+}
+
+/* Port: enhancement. The vegetation of 1633B on every ring, the sites of
+   15DCE, the player of 16314, then the troops in 1C835's order: the
+   entries of the moving sprite list as they stand, and 16715's troops
+   without one at 1686E's position, unclipped, stepped as 16B34 steps the
+   list (map_wide_marker_clock). */
+void map_wide_marks(MapWideVisit *visit,void *context)
+{
+    enum { RINGS=98 };
+    uint16_t lon=centre_lon;
+    int lat0=centre_lat;
+    if (!visit || !map_origin || !world_map) return;
+    for (int lat=-RINGS;lat<=RINGS && abs(lat0)<=75;++lat) {
+        const uint16_t *ring=latitude[abs(lat)];
+        int base=(int)(map_origin-world_map)+(lat<0 ? -ring[0] : ring[0]);
+        int width=2*ring[1];
+        if (base<0 || !width || (size_t)(base+width+1)>=world_map_size) continue;
+        int tile0=(lon*width+32768)>>16;
+        for (int d=-(int)ring[1];d<(int)ring[1];++d) {
+            int offset=base+((tile0+d)%width+width)%width;
+            if ((world_map[offset]&0x30)!=0x10) continue;
+            int pair=(world_map[offset+1]&0x30)==0x10;
+            MapWideMark m={0,MAP_WIDE_CENTRED,MAP_WIDE_VEGETATION,(uint16_t)(120+pair),
+                           CENTRE_X+4*d+(((width+offset)>>2)&3),
+                           CENTRE_Y+4*(lat-lat0)+(offset&3)};
+            visit(context,&m);
+        }
+    }
+    for (int id=1;id<=LOCATIONS;++id) {
+        const Site *p=location(id);
+        if (p->region==255 && p->name==255) break;
+        if ((p->flags&128) || abs(p->latitude)>98) continue;
+        MapWideMark m={0,MAP_WIDE_CENTRED,MAP_WIDE_SITE,
+                       (uint16_t)map_location_sprite(DETAIL_VIEW,id),0,0};
+        world_to_map_screen(p->longitude,p->latitude,lon,lat0,&m.x,&m.y);
+        visit(context,&m);
+    }
+    int px,py;
+    if (get_world_position(&px,&py) && abs(py)<=98) {
+        MapWideMark m={1,MAP_WIDE_BOTTOM,MAP_WIDE_PLAYER,76,0,0};
+        world_to_map_screen(px,py,lon,lat0,&m.x,&m.y);
+        m.x-=13;
+        visit(context,&m);
+    }
+    MapWideMark list[MAP_SPRITES+67];
+    int keys[MAP_SPRITES+67], n=0;
+    unsigned stepped=map_wide_marker_clock();
+    for (unsigned i=0;i<map_sprite_count && draw_order==next_map_sprite;++i) {
+        const MapSprite *s=&map_sprites[i];
+        if (s->flags&SPRITE_REMOVED) continue;
+        list[n]=(MapWideMark){0,MAP_WIDE_CORNER,MAP_WIDE_TROOP,(uint16_t)s->sprite,s->left,s->top,
+                              (uint8_t)(s->flags&SPRITE_FOCUS ? 0 : s->troop),1};
+        keys[n++]=s->flags&SPRITE_FOCUS ? 0x7fffffff : s->right+s->bottom;
+    }
+    for (unsigned id=1;id<=67;++id) {
+        const Troop *t=get_troop_record(id);
+        if (find_troop_sprite(id)>=0) continue;
+        int x,y;
+        if (t->task&64) {
+            if ((t->flags&16) || abs(t->latitude)>98) continue;
+            world_to_map_screen(t->longitude,t->latitude,lon,lat0,&x,&y);
+        } else {
+            const Site *site=site_at(t->location);
+            if (!site || site==&world.retired_troop_site || (site->flags&128) ||
+                abs(site->latitude)>98) continue;
+            /* 16715 walks the site's list from [di+9]. */
+            unsigned k=site->first_troop, links=0;
+            while (k && k<=67 && k!=id && links++<67) k=world.troops[k-1].next;
+            if (k!=id) continue;
+            int slot=(t->slot-1)&15;
+            if (site->flags&2) slot^=8;
+            world_to_map_screen(site->longitude,site->latitude,lon,lat0,&x,&y);
+            x+=map_slots[slot].dx;
+            y+=map_slots[slot].dy;
+        }
+        unsigned seq=troop_marker_animation(t);
+        const uint8_t *frames=seq ? marker_sequence(seq) : NULL;
+        if (!frames) continue;
+        int cx=x,cy=y;
+        unsigned sprite;
+        if (wide_troop_frame(frames,id,stepped,&cx,&cy,&sprite))
+            list[n]=(MapWideMark){0,MAP_WIDE_CORNER,MAP_WIDE_TROOP,(uint16_t)sprite,cx,cy,(uint8_t)id,0};
+        else list[n]=(MapWideMark){0,MAP_WIDE_CENTRED,MAP_WIDE_TROOP,frames[0],x,y,(uint8_t)id,0};
+        keys[n++]=x+y+8;  /* right plus bottom for a marker of about 8 by 8 */
+    }
+    /* 1C835 takes the smallest key, the later entry on a tie. */
+    for (int done=0;done<n;) {
+        int best=-1;
+        for (int i=0;i<n;++i)
+            if (keys[i]!=INT_MIN && (best<0 || keys[i]<=keys[best])) best=i;
+        visit(context,&list[best]);
+        keys[best]=INT_MIN;
+        ++done;
+    }
+}
+
+/* Port: enhancement, map_wide.h. find_nearest_map_sietch (15E6B) over
+   the visible sites projected about the detail centre, not only the
+   markers inside 46E3: the window's group move picks its site with it
+   on the zoomed map. Nothing here writes game state. */
+int map_wide_site_at(int x,int y,int limit)
+{
+    int best=0,distance=limit;
+    for (int id=1;id<=LOCATIONS;++id) {
+        const Site *p=location(id);
+        if (p->region==255 && p->name==255) break;
+        if (!visible(id) || p->type>=0x31) continue;
+        int sx,sy;
+        world_to_map_screen(p->longitude,p->latitude,centre_lon,centre_lat,&sx,&sy);
+        int d=abs(sx-x)+abs(sy-y);
+        if (d>=distance) continue;  /* 15EB5 keeps the first tie */
+        distance=d;
+        best=id;
+    }
+    return best;
+}
+
+/* Port: enhancement. The panels over 46E3 that keep their place on the
+   window's zoomed map, in drawing order: a troop's report 18E9 (DBE0)
+   and its stored equipment 1940 (DBE2), the inset 4710, the popup 1668
+   beside the point its effect starts from and the instructions 194A.
+   Each is left out while its effect runs, the inset while it is being
+   dragged (the window shows the page below it then). */
+int map_wide_panels(MapWidePanel panels[MAP_WIDE_PANELS],int *direct)
+{
+    int n=0;
+    PanelBounds r;
+    *direct=session.overview_drag!=0;
+    if (report_panel && !report_close_remaining && !play_report_animating() && report_rectangle(&r)) {
+        panels[n++]=(MapWidePanel){r.left,r.top,r.right,r.bottom,MAP_WIDE_REPORT,0,0};
+        if (front_panel==&stored_panel && stored_panel.left && stored_panel.bottom<=152)
+            panels[n++]=(MapWidePanel){stored_panel.left,stored_panel.top,stored_panel.right,
+                                       stored_panel.bottom,MAP_WIDE_STORED,0,0};
+    }
+    if (inset_visible && !inset_zoom.remaining && !session.overview_drag)
+        panels[n++]=(MapWidePanel){overview_rectangle.left,overview_rectangle.top,
+                                   overview_rectangle.left+170,overview_rectangle.top+108,
+                                   MAP_WIDE_INSET,0,0};
+    if ((popup_site || summary_troop) && !popup.remaining && !report_close_remaining)
+        panels[n++]=(MapWidePanel){popup.left,popup.top,popup.left+106,popup.top+popup.height,
+                                   MAP_WIDE_POPUP,popup.x+2,popup.y+2};
+    if (instructions_visible)
+        panels[n++]=(MapWidePanel){10,10,191,65,MAP_WIDE_INSTRUCTIONS,0,0};
+    return n;
+}
+
+/* Port: enhancement. The effect win32.c's paint shows and the page it
+   XORs its outlines into: map_popup_frame on the strategy map, else a
+   report's opening (map_report_frame over below_popup) or the dispatch
+   inset's zoom. *OPENING is the popup's, which starts from X,Y. */
+const uint8_t *map_wide_effect(const uint8_t **back,MapWidePanel *opening)
+{
+    *opening=(MapWidePanel){0,0,0,0,-1,0,0};
+    if (!play_on_map()) {
+        const uint8_t *shown=play_equipment_frame();
+        if (shown) *back=below_popup;
+        else if (dispatch_open() && (shown=map_inset_zoom_frame())!=NULL) *back=inset_front;
+        return shown;
+    }
+    const uint8_t *frame=map_popup_frame();
+    if (!frame) return NULL;
+    if (inset_zoom.remaining) *back=inset_front;
+    else if (session.overview_drag || report_close_remaining) *back=below_popup;
+    else {
+        *back=effect_back;
+        *opening=(MapWidePanel){popup.left,popup.top,popup.left+106,popup.top+popup.height,
+                                MAP_WIDE_POPUP,popup.x+2,popup.y+2};
+    }
+    return frame;
+}
+
+/* Port: enhancement, map_wide.h. The dispatch inset 4710 for the
+   window's zoomed view of it. Nothing here writes game state. */
+int map_wide_inset(int *left,int *top)
+{
+    *left=overview_rectangle.left;
+    *top=overview_rectangle.top;
+    return dispatch_inset && inset_visible && !inset_zoom.remaining && !session.overview_drag;
+}
+
+void map_wide_inset_centre(uint16_t *lon,int *lat)
+{
+    *lon=ui.overview_longitude;
+    *lat=ui.overview_latitude;
+}
+
+/* Port: enhancement. The region under column DX off the centre of ring
+   LAT as region_row reads it (the rows of 1B714 about LON), -1 off the
+   ring. */
+static int wide_region(const uint8_t *regions,size_t bytes,int lon,int lat,int dx)
+{
+    if (abs(lat)>98) return -1;
+    int width=2*latitude[abs(lat)][1];
+    int offset=latitude[abs(lat)][0];
+    if (!width || dx<-width/2 || dx>=width-width/2) return -1;
+    size_t at=(size_t)(0x62fc+(lat<0 ? -offset : offset)+((lon*width>>16)+width+dx)%width);
+    return at<bytes ? regions[at] : -1;
+}
+
+/* Port: enhancement. draw_region_rows (395D) on every ring: a region's
+   colour where it matches the next column and the next row, else the
+   border 70h; the occupation bands rotate by row from the body's top row
+   as 2497 rotates its table. The view's polar trim (clip_region_row) and
+   last column belong to the 1x body and are left out. */
+const uint8_t *map_wide_regions(uint16_t longitude,int latitude0,
+                                int *left,int *top,int *width,int *height)
+{
+    enum { RINGS=98, ROWS=2*RINGS+1 };
+    static uint8_t *regions, *picture, built_colours[256];
+    static size_t bytes;
+    static int columns, built_lon=-1, built_lat, built_overlay;
+    if (!regions) {
+        regions=archive_load("MAP2.HSQ",&bytes);
+        if (!regions) return NULL;
+    }
+    if (bytes!=0xc5f9 || !latitude[0][1]) return NULL;
+    if (!picture) {
+        columns=2*latitude[0][1];
+        picture=malloc((size_t)columns*ROWS);
+        if (!picture) return NULL;
+    }
+    *left=-columns/2;
+    *top=-RINGS-latitude0;
+    *width=columns;
+    *height=ROWS;
+    int overlay=inset_visible==2 ? 2 : 1;
+    uint8_t colours[256];
+    build_region_colours(colours,overlay);
+    if (built_lon==longitude && built_lat==latitude0 && built_overlay==overlay &&
+        !memcmp(colours,built_colours,sizeof colours)) return picture;
+    built_lon=longitude;
+    built_lat=latitude0;
+    built_overlay=overlay;
+    memcpy(built_colours,colours,sizeof colours);
+    for (int r=0;r<ROWS;++r) {
+        int lat=r-RINGS, phase=((lat-(latitude0-44))%4+4)%4;
+        uint8_t *out=picture+(size_t)columns*(size_t)r;
+        for (int c=0;c<columns;++c) {
+            int dx=c+*left, here=wide_region(regions,bytes,longitude,lat,dx);
+            if (here<0) { out[c]=0; continue; }
+            int next=wide_region(regions,bytes,longitude,lat,dx+1);
+            int below=wide_region(regions,bytes,longitude,lat+1,dx);
+            uint8_t v=0x70;
+            if (here==(next<0 ? 0 : next) && here==(below<0 ? 0 : below)) {
+                v=colours[here];
+                if (overlay==2 && v!=0x70) {
+                    int bits=2*phase;
+                    if (bits) v=(uint8_t)((v<<bits)|(v>>(8-bits)));
+                    v=(uint8_t)(0x71+(v&3));
+                }
+            }
+            out[c]=v;
+        }
+    }
+    return picture;
+}
+
+/* Port: enhancement. 1542F's marks unclipped: 15DCE's sites, 154AD's
+   outline of the detail viewport, 162F2's ICONES 54 on the chief 4758
+   and 1813E's route, each route leg across the seam drawn to the far
+   end's image a turn away. */
+void map_wide_inset_marks(MapWideVisit *visit,MapWideLineVisit *line,void *context)
+{
+    uint16_t lon=ui.overview_longitude;
+    int lat=ui.overview_latitude;
+    if (!visit || !line) return;
+    for (int id=1;id<=LOCATIONS;++id) {
+        const Site *p=location(id);
+        if (p->region==255 && p->name==255) break;
+        if ((p->flags&128) || abs(p->latitude)>98) continue;
+        MapWideMark m={1,MAP_WIDE_CENTRED,MAP_WIDE_SITE,
+                       (uint16_t)map_location_sprite(OVERVIEW_VIEW,id),0,0};
+        world_to_map_point(OVERVIEW_VIEW,p->longitude,p->latitude,lon,lat,&m.x,&m.y);
+        visit(context,&m);
+    }
+    if (abs(centre_lat)<=98) {
+        int x0,y0;
+        world_to_map_point(OVERVIEW_VIEW,centre_lon,centre_lat,lon,lat,&x0,&y0);
+        int l=x0-40, r=x0+39, t=y0-20, b=y0+19;
+        MapWideLine edges[4]={{l,t,r,t,251},{l,b,r,b,251},{l,t,l,b,251},{r,t,r,b,251}};
+        for (int i=0;i<4;++i) line(context,&edges[i]);
+    }
+    unsigned id=report_chief;
+    if (!id || id>67) return;
+    const Troop *t=get_troop_record(id);
+    const Site *at=t->task&64 ? NULL : site_at(t->location);
+    int tx=t->task&64 ? t->longitude : at ? at->longitude : 0;
+    int ty=t->task&64 ? t->latitude : at ? at->latitude : 999;
+    if (abs(ty)<=98) {
+        MapWideMark m={1,MAP_WIDE_BOTTOM,MAP_WIDE_SITE,54,0,0};
+        world_to_map_point(OVERVIEW_VIEW,tx,ty,lon,lat,&m.x,&m.y);
+        visit(context,&m);
+    }
+    t=&world.troops[id-1];
+    if (abs(t->latitude)>98) return;
+    int x,y;
+    world_to_map_point(OVERVIEW_VIEW,t->longitude,t->latitude,lon,lat,&x,&y);
+    int previous=t->longitude, previous_lat=t->latitude;
+    unsigned stops=id==3 ? session.route_count : 1;
+    for (unsigned i=0;i<stops && i<3;++i) {
+        const Site *stop=id==3 ? site_at(session.route[i]) : site_at(t->location);
+        if (!stop || stop==&world.retired_troop_site || abs(stop->latitude)>98) return;
+        int x1,y1;
+        world_to_map_point(OVERVIEW_VIEW,stop->longitude,stop->latitude,lon,lat,&x1,&y1);
+        int diff=(int16_t)(previous-stop->longitude);
+        if ((diff<0)!=(x<x1) && abs(x-x1)>=80) {
+            int s=x1<x ? 1 : -1;
+            MapWideLine a={x,y,x1+s*2*latitude[abs(stop->latitude)][1],y1,12};
+            MapWideLine b={x-s*2*latitude[abs(previous_lat)][1],y,x1,y1,12};
+            line(context,&a);
+            line(context,&b);
+        } else {
+            MapWideLine a={x,y,x1,y1,12};
+            line(context,&a);
+        }
+        previous=stop->longitude;
+        previous_lat=stop->latitude;
+        x=x1;
+        y=y1;
+    }
+}
+
+int map_wide_inset_pick(int x,int y,int *sx,int *sy)
+{
+    if (!dispatch_inset || !inset_visible) return 0;
+    int id=map_pick(x,y);
+    if (id<=0) return 0;
+    const Site *p=location(id);
+    if (abs(p->latitude)>98) return 0;
+    world_to_map_point(OVERVIEW_VIEW,p->longitude,p->latitude,
+                       ui.overview_longitude,ui.overview_latitude,sx,sy);
+    return id;
 }

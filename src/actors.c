@@ -203,9 +203,8 @@ static void assign_representatives(const Site *site)
             id = 12;
             Actor *captain = &world.actors[id];
             captain->flags = (uint8_t)((captain->flags & 0xef) | (task & 0x10));
-            if (!(world.present & (1u << id)) || session.captain != offset)
-                world.captain_progress = 0;
-            world.captain_morale = task & 0x10 ? 0xff : t->morale;
+            world.captain_progress = 0;                          /* 131DB */
+            world.captain_morale = task & 0x10 ? 0xff : t->morale; /* 131E1..131EA */
             session.captain = offset;
         } else if (task >= 0x80) {
             id = 14;

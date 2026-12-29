@@ -293,7 +293,14 @@ int troop_recruit(DialogueLine *line)
             break;
         }
     session.actor_offset = (uint16_t)offsetof(World, actors[15]);
-    return troop_select(id);
+    if (!troop_select(id))
+        return 0;
+    /* 1964C SI=10C8 190BD: the conversation table 1F7E is rebuilt for
+       actor 15, so its second row becomes 93h (147) at once, and 19652
+       jmp 1D280 slides it in. */
+    play_actor_commands(15);
+    animate_pending_menu_transition();
+    return 1;
 }
 
 /* 16AD4. The assignment checks task eligibility before resetting
@@ -835,6 +842,10 @@ int troop_route_commit(DialogueLine *line)
     if (!line || !valid(t) || count > 3)
         return -1;
     memset(line, 0, sizeof *line);
+    /* 18221..1822B copy 4718 to 11D3 before 1822D tests the first stop,
+       so an empty route clears the saved one. */
+    if (!count)
+        memcpy(world.prospector_route, session.route, sizeof session.route);
     if (!count || (troop_at(t)->task & 0xa0) || (troop_at(t)->flags & 0x80))
         return 0;
     for (unsigned i = 0; i < count; ++i)

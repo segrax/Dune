@@ -53,7 +53,9 @@ void vga_fill_rect(uint8_t *screen,int left,int top,int right,int bottom,uint8_t
    byte marks an enabled command for the keyboard pointer. Selection
    (8000h) exchanges ink and paper on enabled rows. The paper fills
    from the pen to the exclusive right edge at 227 over seven lines.
-   A LABEL replaces the command text, as 1B2EF edits it in place. */
+   A LABEL replaces the command text. Without one, a slot row's text is
+   the copy 1B2C4 edited: DOS dates the resource itself, so every
+   redraw of the row (the hover at 1D5F8/1D60A too) shows the day. */
 static void draw_command_row(uint8_t *screen,unsigned command,int row,const char *label)
 {
     PanelControl *item=&ui.command_rows[row];
@@ -75,6 +77,7 @@ static void draw_command_row(uint8_t *screen,unsigned command,int row,const char
         text_colours=(uint16_t)(ink|paper<<8);
         const uint8_t *end=NULL, *s=NULL;
         uint8_t buffer[256];
+        if (!label) label=slot_row_label((uint16_t)command);
         if (label) {
             size_t n=0;
             for (; *label && n<sizeof buffer-1; ++label) buffer[n++]=(uint8_t)*label;
@@ -474,6 +477,15 @@ static int draw_panel_items(const uint8_t *tiles,size_t size,uint8_t *screen,
     for (;count;--count,++item)
         if (!draw_panel_item(tiles,size,screen,pal,item)) return 0;
     return 1;
+}
+
+/* 1D1F2 with the caller's SI and CX over a sheet already selected,
+   as 1D262 and 1D279 of the side-panel steps call it. */
+int hud_draw_item_list(const uint8_t *tiles,size_t size,uint8_t *screen,
+                       const PanelControl *item,unsigned count)
+{
+    unsigned unused[256]={0};
+    return draw_panel_items(tiles,size,screen,unused,item,count);
 }
 
 /* 1D1F2 with SI 1AE6: 1C137 selects ICONES, then CX items from the

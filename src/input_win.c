@@ -10,6 +10,7 @@
 #include "play.h"
 #include "world.h"
 #include "dispatch.h"
+#include "map_zoom_win.h"
 #include <string.h>
 
 static Joystick stick;
@@ -39,7 +40,15 @@ int input_position(HWND window, RECT view, int *x, int *y)
     if (!GetCursorPos(&p) || !ScreenToClient(window,&p) || !PtInRect(&view,p)) return 0;
     *x=(p.x-view.left)*320/(view.right-view.left);
     *y=(p.y-view.top)*200/(view.bottom-view.top);
+    map_zoom_point(view,p,x,y);                         /* Port: enhancement */
     return 1;
+}
+
+/* Port: enhancement. A message point_event or sync_fire sends at the
+   keys' pointer, whose point is the 1x picture's already. */
+int input_keys_message(void)
+{
+    return sending && active;
 }
 
 /* The keys take over the pointer where the driver left it (DC36/DC38). */
@@ -125,7 +134,7 @@ static void sync_fire(HWND window, RECT view)
 /* IRQ 1 (1EFE7): the key table CE81, FFh while the key of each make code
    below 5Ah is held, and CEE8, the make code of the last key. The E0h
    prefix is dropped, so the grey keys are the keypad's and keypad Enter
-   is Enter. F11 is the window's. */
+   is Enter. F2 (Port: enhancement) and F11 are the window's. */
 void input_keyboard(UINT message, WPARAM key, LPARAM param)
 {
     if (message==WM_KILLFOCUS) {
@@ -134,7 +143,7 @@ void input_keyboard(UINT message, WPARAM key, LPARAM param)
         return;
     }
     if (message!=WM_KEYDOWN && message!=WM_KEYUP) return;
-    if (key==VK_F11) return;
+    if (key==VK_F11 || key==VK_F2) return;            /* Port: enhancement, F2 */
     unsigned scan=(unsigned)(param>>16)&0xff;
     if (!scan) scan=MapVirtualKeyA((UINT)key,MAPVK_VK_TO_VSC);
     uint8_t held=message==WM_KEYDOWN ? 0xff : 0;

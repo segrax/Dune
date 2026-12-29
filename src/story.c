@@ -7,6 +7,10 @@
 #include "timegame.h"
 #include "troops.h"
 #include "finale.h"
+#include "dispatch.h"
+#include "game.h"
+#include "transition.h"
+#include <string.h>
 
 enum {
     CHANI = 7, HARKONNEN_PALACE = 1, FIRST_FORT = 2,
@@ -361,20 +365,57 @@ void story_assault(void)
             troop_step(list[i]->id);
 }
 
-/* 12CCF. Selection is deferred until the player answers the question. */
+/* 1C108 draw_with_transition with BP=10F66 nullsub_1: the back page is
+   left as it is and DNVGA 2607 runs palette transition TYPE (38h 26B0
+   fades the DAC out, 36h 2628 brings it back) while it spins on CE7A.
+   1C12A presents the unchanged page and 1C12D's 3935h writes no entry,
+   so 38h leaves the screen black. The window paints PAGE through
+   PALETTE, the DAC here, on each tick; FROM is the outgoing DAC and TO
+   the 5BF copy. */
+static void fade_palette(unsigned type,unsigned length,
+                         const unsigned *from,const unsigned *to)
+{
+    static uint8_t outgoing[320*200];
+    memcpy(outgoing,page,sizeof outgoing);
+    runtime.menu_transition=0x80;                      /* 1C108 */
+    uint16_t origin=(uint16_t)runtime.ticks;
+    for (;;) {
+        unsigned age=5u*(uint16_t)((uint16_t)runtime.ticks-origin);
+        if (age>=length) break;
+        memcpy(palette,to,256*sizeof *palette);
+        transition_draw(type,age,0,outgoing,from,page,palette); /* 1C124 3921h */
+        wait_irq();
+    }
+    if (type==0x38) memset(palette,0,256*sizeof *palette); /* 26B0 ends black */
+    else memcpy(palette,to,256*sizeof *palette);
+    runtime.menu_transition=0;                         /* 1C131 */
+}
+
+/* 12CCF drink_water_of_life. Selection is deferred until the player
+   answers the question. Paul falls unconscious: 12D04 fades to black,
+   12D0A holds it for 1000 ticks, 12D0D clears the caption and 12D15
+   fades the room back in before three phases pass (12D1B). */
 void story_water(int accept)
 {
     world.story_flags |= 8;
-    if (!accept)
+    if (!accept)                                      /* 12CD4 */
         return;
+    hide_cursor();                                    /* 12CDB 1DBB2 */
     if (test_voice_active()) wait_for_voice();        /* 12CEB */
     else wait_for_ticks_or_input(600);               /* 12CE6 */
-    if (world.charisma < 100) {
-        session.defeat = 3;
+    if (world.charisma < 100) {                       /* 12CEE */
+        session.defeat = 3;                           /* 12D26 46D9 */
         return;
     }
-    world.story_flags |= 2;
-    world.reminder_counter = 0xff;
-    time_advance(3);
-    world.event = 17;
+    world.story_flags |= 2;                           /* 12CF5 */
+    world.reminder_counter = 0xff;                    /* 12CFA D5 */
+    static unsigned colors[256], black[256];
+    memcpy(colors,palette,sizeof colors);
+    fade_palette(0x38,BLACKOUT_MS,colors,colors);     /* 12D04 1C108 */
+    wait_ticks(1000);                                 /* 12D0A 1E387 */
+    erase_previous_phrase(page);                      /* 12D0D 18C8A */
+    fade_palette(0x36,TITLE_FADE_MS,black,colors);    /* 12D15 1C108 */
+    time_advance(3);                                  /* 12D1B 10FD9 */
+    world.event = 17;                                 /* 12D1E */
+    /* 12D23 jmp 135AD: the port scans event 17 on the next 135AD. */
 }

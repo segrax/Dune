@@ -23,7 +23,7 @@ add_library(dune_core STATIC
   src/state.c src/dialogue.c src/map.c src/play.c src/dispatch.c
   src/actors.c src/location.c src/timegame.c src/travel.c src/harvester.c src/economy.c src/flight.c
   src/troops.c src/messages.c src/console.c src/transmission.c src/menu_motion.c src/mirror.c src/globe.c src/globe_zoom.c src/combat.c src/events.c src/rescue.c src/music.c src/story.c
-  src/ecology.c src/finale.c src/trade.c src/visions.c src/danger.c src/mixer.c src/speech.c src/effects.c src/slots.c src/save_files.c src/intro.c src/stars.c src/battle.c
+  src/ecology.c src/finale.c src/trade.c src/visions.c src/danger.c src/mixer.c src/speech.c src/effects.c src/slots.c src/save_files.c src/settings.c src/enhance.c src/map_wide.c src/intro.c src/stars.c src/battle.c
   src/tables.c src/startup.c src/dos_image.c src/code_tables.c)
 target_include_directories(dune_core PUBLIC src)
 target_link_libraries(dune_core PUBLIC opl3)
@@ -422,15 +422,16 @@ if(WIN32)
   add_test(NAME data_image COMMAND data_image_test WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}")
   set_tests_properties(data_image PROPERTIES SKIP_RETURN_CODE 77)
   set_tests_properties(waveout PROPERTIES SKIP_RETURN_CODE 77 TIMEOUT 20)
-  add_executable(dune WIN32 src/win32.c src/input_win.c src/audio_win.c src/fm_win.c)
+  enable_language(RC)
+  add_executable(dune WIN32 src/win32.c src/input_win.c src/map_zoom_win.c src/audio_win.c src/fm_win.c src/dune.rc)
   target_link_libraries(dune PRIVATE dune_core winmm gdi32 user32 comdlg32)
-  add_executable(window_campaign_test tests/window_campaign.c src/win32.c src/input_win.c src/audio_win.c src/fm_win.c)
+  add_executable(window_campaign_test tests/window_campaign.c src/win32.c src/input_win.c src/map_zoom_win.c src/audio_win.c src/fm_win.c)
   target_compile_definitions(window_campaign_test PRIVATE DUNE_WINDOW_TEST)
   target_link_libraries(window_campaign_test PRIVATE dune_core winmm gdi32 user32 comdlg32)
   # The window tests open DUNE.DAT from the current directory, as DOS does.
   add_test(NAME window_campaign COMMAND window_campaign_test WORKING_DIRECTORY "${PROJECT_SOURCE_DIR}/data")
   set_tests_properties(window_campaign PROPERTIES TIMEOUT 300)
-  add_executable(window_audio_test tests/window_audio.c src/win32.c src/input_win.c src/fm_win.c)
+  add_executable(window_audio_test tests/window_audio.c src/win32.c src/input_win.c src/map_zoom_win.c src/fm_win.c)
   target_compile_definitions(window_audio_test PRIVATE DUNE_WINDOW_TEST DUNE_AUDIO_TEST)
   target_link_libraries(window_audio_test PRIVATE dune_core winmm gdi32 user32 comdlg32)
   add_test(NAME window_audio COMMAND window_audio_test)

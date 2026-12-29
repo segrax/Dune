@@ -970,6 +970,58 @@ int flight_pan(uint8_t *screen,unsigned *palette,int direction)
     return redraw_panel(screen,palette,FLIGHT_SELECT);
 }
 
+/* Port: enhancement, flight.h. Nothing here but flight_wide_recentre
+   writes game state. */
+void flight_wide_centre(uint16_t *lon,int *lat)
+{
+    *lon=(uint16_t)panel_centre.x;
+    *lat=panel_centre.y;
+}
+
+/* Port: enhancement. 1445D's aircraft is on the page unless 144AB has
+   swapped the map back in: drawing it again changes nothing. */
+static int aircraft_shown(void)
+{
+    static uint8_t probe[320*200];
+    unsigned own[256]={0};
+    if (!on_panel(player_at.x,player_at.y)) return 1;
+    int x=player_at.x-13, y=player_at.y-10;
+    for (int j=0;j<10;++j) memcpy(probe+(y+j)*320+x,page+(y+j)*320+x,22);
+    if (!sprite_draw(icons,icon_size,76,probe,own,x,y)) return 1;
+    for (int j=0;j<10;++j) for (int i=0;i<22;++i)
+        if (on_panel(x+i,y+j) && probe[(y+j)*320+x+i]!=page[(y+j)*320+x+i]) return 0;
+    return 1;
+}
+
+/* Port: enhancement. draw_panel's sites and aircraft, unclipped. */
+void flight_wide_marks(MapWideVisit *visit,void *context)
+{
+    if (!visit || !icons || session.map_redraw!=0x4377) return;
+    for (int i=1;i<=70;++i) {
+        const Site *site=&world.sites[i-1];
+        Position point={site->longitude,site->latitude};
+        if (!site->region || site->region==255 || (site->flags&128) || abs(point.y)>96) continue;
+        Position at=project_at(point,panel_centre,161,89);
+        int type=(site->type>=32)+(site->type>=33)+(site->type>=40)+(site->type>=48);
+        static const int w[]={8,13,7,10,12}, h[]={5,13,5,10,12};
+        int sprite=!type && !map_contact(i) ? 63 : 58+type;
+        MapWideMark m={1,MAP_WIDE_CORNER,MAP_WIDE_SITE,(uint16_t)sprite,
+                       at.x-w[type]/2,at.y-h[type]/2};
+        visit(context,&m);
+    }
+    if (!aircraft_shown()) return;
+    MapWideMark m={1,MAP_WIDE_CORNER,MAP_WIDE_PLAYER,76,player_at.x-13,player_at.y-10};
+    visit(context,&m);
+}
+
+/* Port: enhancement. flight_pan's redraw with the centre at LON,LAT. */
+int flight_wide_recentre(uint8_t *screen,unsigned *palette,uint16_t lon,int lat)
+{
+    panel_centre.x=lon;
+    panel_centre.y=lat;
+    return redraw_panel(screen,palette,FLIGHT_SELECT);
+}
+
 /* 13644. A warning with no companion uses the blank navigation panel. */
 int flight_warning(uint8_t *screen,unsigned *palette)
 {

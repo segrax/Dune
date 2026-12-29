@@ -169,6 +169,9 @@ int call_near(uint16_t handler,uint8_t buttons);
    DISPATCH_REDRAW at the end of a failed save's wait, else 0. */
 int slot_notice_pending(void);
 int finish_slot_notice(unsigned ticks);
+/* The text of slot command 10Fh..112h as 1B2C4 edited it in place, or
+   NULL for any other command (or before 1B30F has read the headers). */
+const char *slot_row_label(uint16_t ax);
 /* 19215 dispatch_room_or_companion_click at DX,BX: the room's figures
    and aircraft on 1F0E, the companion portraits on 1F7E. 0 when it does
    nothing, else the status of the handler it reached. */

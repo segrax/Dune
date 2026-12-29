@@ -1,5 +1,6 @@
 #include "menu_motion.h"
 #include "archive.h"
+#include "hud.h"
 #include "sprite.h"
 #include <stdlib.h>
 #include <string.h>
@@ -32,13 +33,19 @@ static void show(const MenuRows *menu)
     for (unsigned y=0;y<HEIGHT;++y) memcpy(row(y),menu->row[y],WIDTH);
 }
 
-/* 1D239 / 1D23D. 11A34 skips the clock on both intermediate
-   sprites. The caller's complete page already has the final clock. */
+/* 1D239 / 1D23D. The two side items from 1AF4 step their own sprites
+   (1D259, 1D25C), so the map's and globe's left panel 6 slides through
+   7 and 8, the book's 9 through 10 and 11, and the room's 0 through 1
+   and 2, each drawn by 1D1F2 with CX=2 (1D262, 1D279). The steps leave
+   1AE6, the map's globe button, alone. 11A34 skips the clock on both
+   intermediate sprites. The caller's complete page already has the
+   final clock. */
 static int panels(int pose)
 {
-    unsigned unused[256]={0};
-    return sprite_draw(motion.icons,motion.size,pose,motion.page,unused,0,152) &&
-           sprite_draw(motion.icons,motion.size,pose+3,motion.page,unused,228,152);
+    PanelControl side[2]={ui.hud_items[1],ui.hud_items[2]}; /* 1D23F SI=1AF4 */
+    side[0].sprite=(uint16_t)(side[0].sprite+pose);
+    side[1].sprite=(uint16_t)(side[1].sprite+pose);
+    return hud_draw_item_list(motion.icons,motion.size,motion.page,side,2);
 }
 
 static void stripe(uint8_t *line,unsigned phase)

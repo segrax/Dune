@@ -29,6 +29,9 @@ int play_notification(void);
 int play_react(const DialogueLine *reaction);
 unsigned play_exits(void);
 int play_move(int direction);
+/* After a move that captured the shipment, the host runs it, then this
+   room reaction (135E3). */
+int play_shipment_reaction(void);
 int play_follow(void);
 int play_troop_command(unsigned command);
 int orders_menu_open(void);
@@ -71,6 +74,13 @@ int scroll_map_north(uint8_t buttons);
 int scroll_map_east(uint8_t buttons);
 int scroll_map_south(uint8_t buttons);
 int scroll_map_west(uint8_t buttons);
+/* Port: enhancement. The scroll's redraw at a given detail centre (a
+   report open ends, as at 18850); 1 redrawn, 0 not on the map, -1
+   failed. */
+int play_map_recentre(uint16_t lon,int lat);
+/* Port: enhancement. 1542F's redraw of the dispatch inset at a given
+   centre; 1 redrawn, 0 no dispatch inset, -1 failed. */
+int play_inset_recentre(uint16_t lon,int lat);
 int open_globe_screen(uint8_t buttons);
 int find_prospector_troop(uint8_t buttons);
 int return_to_game_view(uint8_t buttons);
@@ -89,6 +99,9 @@ int prepare_transport_view(void);
 int close_destination_picker(void);
 int play_continue_flight(void);
 int play_pan(int direction);
+/* Port: enhancement. play_pan's redraw of the picker at a given centre;
+   1 redrawn, 0 no picker, -1 failed. */
+int play_destination_recentre(uint16_t lon,int lat);
 int play_destination_hover(int x,int y);
 int play_destination_tick(unsigned elapsed);
 /* The picker: 212E with the close 4415 and the record 1AC8. */
@@ -213,6 +226,9 @@ int play_route(int command);
 int play_dispatch_pick(int site);
 int play_dispatch_legend(void);
 int play_send_troop(void);
+/* Port: enhancement, map_zoom_win.c. Troop ID sent to SITE as a send
+   would (play_send_troop), from the strategy map: 1 sent, 0 not. */
+int play_group_move(unsigned id,int site);
 /* The Cancel row (D2E2) and the close strip of the dispatch inset. */
 int play_dispatch_cancel(void);
 /* 18751, 1824D and 17D68: the close handlers of the chief menus, the

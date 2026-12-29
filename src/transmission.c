@@ -164,8 +164,8 @@ static int disconnect_console(void)
 
 /* 1C108 with AL 8 and BP 12DD3: the communications room drawn while
    47A9 still holds the sender, scattered over the front page. 12DD3's
-   137B2 draws the location only: the panel keeps the transmission's
-   dimmed arrows. */
+   137B2 draws the location only: the panel keeps the room's arrows,
+   which the transmission left alone. */
 static int scatter_to_room(void)
 {
     memcpy(connected,page,sizeof connected);
@@ -199,8 +199,8 @@ static int hide_message_sender(void)
 /* 12999 (12993 with AL 6, 12997 with AL 0). The unread snapshot is
    taken even for a redundant close; the event AL is only written at
    129BE, after 128E1 returns. The back page's direction panel is the
-   line's when 12DD3 shows it at 129C7 (12EB2 draws on the front page,
-   which 1C08E left in DBDA); the port's 197CF and 12EB2 redraw it. */
+   line's when 12DD3 shows it at 129C7 (12EB2's items go to the front
+   page, 1D200); the port's 197CF and 12EB2 redraw it. */
 int transmission_disconnect(int event)
 {
     uint8_t panel[PANEL_HEIGHT][PANEL_WIDTH];
