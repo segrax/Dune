@@ -1388,6 +1388,12 @@ int play_troop_command(unsigned command)
     if (ordered<0) return -1;
     if (ordered && remote) update_troop_command_flags(&world.troops[remote-1]);
     if (orders_menu_open()) close_menu(0);
+    /* 16AB5: the task already held, or no reply, only closes the order
+       menu (1D2E2); the report is not presented again. */
+    if (!response.phrase) {
+        if (command==117 && chief()==3) set_scripted_scene_menu();
+        return 1;
+    }
     int result=play_react(&response);
     /* 16A71 request_mining: for troop 3 (SI=8E0h) and job 1,
        16A80 jmp set_scripted_scene_menu after 16A89, whether or not the
