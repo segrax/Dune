@@ -5,9 +5,10 @@
    times finer, from the whole planet to 4x.
 
    The zoomed map is drawn whole each paint, never pasted from the
-   page: within the detail viewport map.c's backdrop (terrain,
-   vegetation, sites and the player as the page has them), beyond it
-   map_wide's terrain and the same sprites by DOS's rules, then the
+   page: zoomed in, map.c's backdrop (terrain, vegetation, sites and
+   the player as the page has them); below 1x, where the viewport's
+   edge would show, map_wide's terrain and the same sprites by DOS's
+   rules over the whole map; then the
    troops of the page's moving sprite list and the troops that list
    would hold were the page the whole planet (map_wide_marks), their
    sequences stepped with the list's, the window repainted at each step
@@ -1075,7 +1076,7 @@ static const Icon *icon(int icones, unsigned sprite)
    whether the base there is map.c's backdrop: a column's and a row's
    map pixel inside the viewport (IN_VIEW) and under the centrepiece (BY_HEAD). */
 static unsigned large[WIDE*HIGH];
-static int column[WIDE], row[MAP_HIGH], fine;   /* FINE: the strategy map at 0.5 or more */
+static int column[WIDE], row[MAP_HIGH], fine;   /* FINE: the strategy map at 1x or more */
 static uint8_t column_at[WIDE], row_at[MAP_HIGH];
 enum { IN_VIEW=1, BY_HEAD=2 };
 
@@ -1274,7 +1275,12 @@ static void present_map(const unsigned *dac)
     centre(&lon0,&lat0);
     const uint8_t *terrain=map_wide_terrain(lon0,lat0,&l,&t,&w,&h);
     const uint8_t *backdrop=which==STRATEGY ? map_wide_backdrop() : NULL;
-    fine=which==STRATEGY && z>=0.5;
+    /* Below 1x the viewport's edge is on screen: there map.c's terrain
+       meets map_wide's, a shade apart, and a sprite centred just outside
+       it (not on the backdrop) would be cut along it. map_wide's terrain
+       and every mark serve the whole map instead. From 1x clamp keeps
+       the view inside the viewport. */
+    fine=which==STRATEGY && z>=1;
     /* map_wide's picture pixels, the page's on the strategy map */
     for (int i=CL;i<CR;++i) column[i]=(int)floor(wide_x(left+((i+0.5)/SCALE-g->l)/z));
     for (int j=CT;j<CB;++j) row[j]=(int)floor(wide_y(top+((j+0.5)/SCALE-g->t)/z));

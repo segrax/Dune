@@ -114,7 +114,12 @@ int location_draw(uint8_t *screen, unsigned *palette, int id, int room, int acto
     const char *sheet = bank ? resource_name(0x13 + bank) : "PERS.HSQ";
     if (!room_draw_sal(layouts[kind], sheet, (scene-1) & 15, actor, screen, palette))
         return 0;
-    if (room == 1 && actor == -2 && world.site == id && !session.room_flags) {
+    /* 13A24..13A4F: room 1, the aircraft not lifting or landing (4731 FF),
+       one available and neither 47A4 bit 0 nor the close-up's 80h. DOS
+       has no cast test: load_portrait's redraw without a close-up keeps
+       the aircraft, as DOS's page does. */
+    if (room == 1 && world.site == id && session.aircraft_pose != 0xff &&
+        !(session.room_flags & 0x81)) {
         int count = travel_available();
         if (count > 0) return room_park_aircraft(screen,palette,type,count);
     }
